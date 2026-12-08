@@ -54,7 +54,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
     <>
       {/* PORTRAIT MODE DECK (Super compact bottom bar to maximize game canvas height) */}
       <div 
-        className="lg:hidden landscape:hidden flex-none pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:px-6 bg-zinc-950/75 backdrop-blur-md border-t border-white/[0.06] flex items-center justify-between select-none touch-none w-full max-w-md mx-auto"
+        className="lg:hidden landscape:hidden flex-none pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:px-6 bg-zinc-950/75 backdrop-blur-none border-t border-white/[0.06] flex items-center justify-between select-none touch-none w-full max-w-md mx-auto"
         id="virtual-mobile-gamepad-deck-portrait"
       >
         {/* Left Control Group (D-Pad or Analog Joystick) */}
@@ -63,7 +63,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             {stickMode === 'joystick' ? (
               <AnalogVirtualJoystick size={114} />
             ) : (
-              <div className="relative w-32 h-32 bg-zinc-900/90 rounded-full border border-white/[0.06] p-0.5 flex items-center justify-center shadow-lg shrink-0 backdrop-blur-md touch-none select-none">
+              <div className="relative w-32 h-32 bg-zinc-900/90 rounded-full border border-white/[0.06] p-0.5 flex items-center justify-center shadow-lg shrink-0 backdrop-blur-none touch-none select-none">
                 {/* UP BUTTON */}
                 <button
                   onTouchStart={(e) => handleTouchStart('UP', e)}
@@ -136,7 +136,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
               onTouchEnd={(e) => handleTouchEnd('LEFT', e)}
               onMouseDown={(e) => handleTouchStart('LEFT', e)}
               onMouseUp={(e) => handleTouchEnd('LEFT', e)}
-              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-md"
+              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-none"
               aria-label="Kiri"
             >
               <ArrowLeft size={20} />
@@ -146,7 +146,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
               onTouchEnd={(e) => handleTouchEnd('RIGHT', e)}
               onMouseDown={(e) => handleTouchStart('RIGHT', e)}
               onMouseUp={(e) => handleTouchEnd('RIGHT', e)}
-              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-md"
+              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-none"
               aria-label="Kanan"
             >
               <ArrowRight size={20} />
@@ -159,7 +159,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
               onTouchEnd={(e) => handleTouchEnd('UP', e)}
               onMouseDown={(e) => handleTouchStart('UP', e)}
               onMouseUp={(e) => handleTouchEnd('UP', e)}
-              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-md"
+              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-none"
               aria-label="Atas"
             >
               <ArrowUp size={20} />
@@ -169,7 +169,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
               onTouchEnd={(e) => handleTouchEnd('DOWN', e)}
               onMouseDown={(e) => handleTouchStart('DOWN', e)}
               onMouseUp={(e) => handleTouchEnd('DOWN', e)}
-              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-md"
+              className="w-14 h-14 bg-zinc-900/90 active:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-hidden rounded-xl flex items-center justify-center text-zinc-200 border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md backdrop-blur-none"
               aria-label="Bawah"
             >
               <ArrowDown size={20} />
@@ -206,7 +206,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             {stickMode === 'joystick' ? (
               <AnalogVirtualJoystick size={116} />
             ) : (
-              <div className="w-32 h-32 bg-zinc-950/70 backdrop-blur-md rounded-full border border-white/[0.06] p-0.5 flex items-center justify-center shadow-2xl opacity-85 hover:opacity-100 transition-opacity select-none touch-none">
+              <div className="w-32 h-32 bg-zinc-950/70 backdrop-blur-none rounded-full border border-white/[0.06] p-0.5 flex items-center justify-center shadow-2xl opacity-85 hover:opacity-100 transition-opacity select-none touch-none">
                 <button
                   onTouchStart={(e) => handleTouchStart('UP', e)}
                   onTouchEnd={(e) => handleTouchEnd('UP', e)}
@@ -259,7 +259,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             <button
               onTouchStart={(e) => handleTouchStart('LEFT', e)}
               onTouchEnd={(e) => handleTouchEnd('LEFT', e)}
-              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-md active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
+              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-none active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
               aria-label="Kiri"
             >
               <ArrowLeft size={18} />
@@ -267,7 +267,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             <button
               onTouchStart={(e) => handleTouchStart('RIGHT', e)}
               onTouchEnd={(e) => handleTouchEnd('RIGHT', e)}
-              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-md active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
+              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-none active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
               aria-label="Kanan"
             >
               <ArrowRight size={18} />
@@ -281,7 +281,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             <button
               onTouchStart={(e) => handleTouchStart('UP', e)}
               onTouchEnd={(e) => handleTouchEnd('UP', e)}
-              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-md active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
+              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-none active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
               aria-label="Atas"
             >
               <ArrowUp size={18} />
@@ -289,7 +289,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             <button
               onTouchStart={(e) => handleTouchStart('DOWN', e)}
               onTouchEnd={(e) => handleTouchEnd('DOWN', e)}
-              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-md active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
+              className="w-12 h-12 bg-zinc-900/90 backdrop-blur-none active:bg-indigo-600 rounded-xl flex items-center justify-center text-white border border-white/[0.06] active:scale-95 transition-all duration-150 ease-out touch-none select-none shadow-md opacity-80 hover:opacity-100"
               aria-label="Bawah"
             >
               <ArrowDown size={18} />
@@ -303,7 +303,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({ visibl
             <button
               onTouchStart={(e) => handleTouchStart('PRIMARY', e)}
               onTouchEnd={(e) => handleTouchEnd('PRIMARY', e)}
-              className="w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-400 text-white font-sans font-bold text-xs border border-indigo-500/20 shadow-2xl backdrop-blur-md flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-all duration-150 ease-out touch-none select-none"
+              className="w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-400 text-white font-sans font-bold text-xs border border-indigo-500/20 shadow-2xl backdrop-blur-none flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-all duration-150 ease-out touch-none select-none"
               aria-label="Aksi / Tembak / Lompat"
             >
               <Play size={16} className="rotate-[-90deg]" />

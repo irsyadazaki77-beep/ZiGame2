@@ -23,15 +23,29 @@ import { ugcLevelService, UgcTileType } from '../../services/ugcLevelService';
 import { multiplayerService } from '../../services/multiplayerService';
 import * as THREE from 'three';
 import {
+  ThreeStageController,
   STUDIO_ATMOSPHERES_3D,
   StudioAtmosphere3D,
+  DIFFICULTY_MODES_3D,
+  ARENA_WEATHERS_3D,
   dampValue,
   buildCyberTurret3D,
   buildGroundShadowRing3D,
-  LaserBeamPool3D
+  LaserBeamPool3D,
+  CYBERPUNK_SKY_DOME_SHADER,
+  STYLE_RANK_TIERS,
+  computeStyleRank,
+  PhysicsDebrisPool3D
 } from '../../utils/threeStage';
+import { BrickBreakerEngine } from '../../components/games/brick-breaker/BrickBreakerEngine';
+import {
+  CAMPAIGN_CHAPTERS,
+  CYBER_GUILDS,
+  TOURNAMENT_DIVISIONS,
+  campaignAndGuildService,
+} from '../../services/campaignAndGuildService';
 
-describe('ZiGame v2.1 / v2.2 Roadmap Features — 5 Pillars Unit Suite', () => {
+describe('ZiGame v2.1 / v2.2 / v2.3 Roadmap Features — Comprehensive Unit Suite', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -184,4 +198,162 @@ describe('ZiGame v2.1 / v2.2 Roadmap Features — 5 Pillars Unit Suite', () => {
       expect(scene.children.length).toBe(4);
     });
   });
+
+  describe('Pilar 7: v2.3 Adaptive Difficulty Modes, 3D Weather, Brick Neon 3D Boss/UGC & Campaign/Guilds', () => {
+    it('defines Normal, Hardcore, and Boss Rush 3D difficulty modes and 4 3D arena weather presets', () => {
+      expect(DIFFICULTY_MODES_3D.normal.scoreMultiplier).toBe(1.0);
+      expect(DIFFICULTY_MODES_3D.hardcore.scoreMultiplier).toBe(1.5);
+      expect(DIFFICULTY_MODES_3D['boss-rush'].scoreMultiplier).toBe(2.0);
+
+      expect(Object.keys(ARENA_WEATHERS_3D)).toEqual([
+        'clear',
+        'cyber-rain',
+        'starfield',
+        'matrix-embers',
+      ]);
+    });
+
+    it('supports BrickBreakerEngine custom UGC 8x8 level loading and boss-rush wave initialization', () => {
+      const engine = new BrickBreakerEngine();
+      expect(engine.getBricks()).toHaveLength(40);
+      expect(engine.getState().lives).toBe(3);
+
+      const sampleTiles: UgcTileType[] = Array.from({ length: 64 }, (_, i) => (i < 16 ? 2 : 0) as UgcTileType);
+      engine.loadUgcLevel(sampleTiles, 'Custom Sentinel Arena');
+      expect(engine.getPowerUpStatus().ugcTitle).toBe('Custom Sentinel Arena');
+      expect(engine.getBricks().filter((b) => b.alive)).toHaveLength(16);
+
+      engine.clearUgcLevel();
+      expect(engine.getPowerUpStatus().ugcTitle).toBeNull();
+      expect(engine.getBricks()).toHaveLength(40);
+    });
+
+    it('manages 5-chapter Cyber Campaign, 4 Cyber Guilds, and Weekly 3D Tournament League', () => {
+      expect(CAMPAIGN_CHAPTERS).toHaveLength(5);
+      expect(CYBER_GUILDS).toHaveLength(4);
+      expect(TOURNAMENT_DIVISIONS).toHaveLength(4);
+
+      const joined = campaignAndGuildService.joinGuild('void-walkers');
+      expect(joined.guildId).toBe('void-walkers');
+
+      const contributed = campaignAndGuildService.contributeToGuild(250);
+      expect(contributed.contributedXp).toBe(250);
+
+      const standings = campaignAndGuildService.getWeeklyTournamentStandings(
+        'CyberTester',
+        [{ id: 'brick-breaker', title: 'Brick Neon 3D', genre: 'Arcade', highScore: 1500, plays: 10, description: '', icon: '', themeColor: '#22d3ee', accentShadow: '' }],
+        5
+      );
+      expect(standings.rating).toBeGreaterThan(1000);
+      expect(standings.standings.some((s) => s.isPlayer)).toBe(true);
+    });
+  });
+
+  describe('Pilar 8: Cyberpunk 3D Impact Juice, Hit-Stop, DRS & Spatial 3D Stereo Audio', () => {
+    it('exposes hit-stop, chromatic pulse, unified impact juice, and DRS methods on ThreeStageController', () => {
+      expect(typeof ThreeStageController.prototype.triggerHitStop).toBe('function');
+      expect(typeof ThreeStageController.prototype.triggerChromaticPulse).toBe('function');
+      expect(typeof ThreeStageController.prototype.triggerImpactJuice).toBe('function');
+      expect(typeof ThreeStageController.prototype.getDrsScale).toBe('function');
+    });
+
+    it('toggles spatial 3D stereo audio and escalates adaptive BGM intensity safely from gameplay metrics', () => {
+      audioController.setSpatialAudioEnabled(false);
+      expect(audioController.isSpatialAudioEnabled()).toBe(false);
+      audioController.setSpatialAudioEnabled(true);
+      expect(audioController.isSpatialAudioEnabled()).toBe(true);
+
+      // Should not throw in headless jsdom without Web Audio hardware
+      expect(() => audioController.playSpatialSfx('laser', -0.7, 1.1)).not.toThrow();
+      expect(() => audioController.playSpatialSfx('explosion', 0.8, 0.9)).not.toThrow();
+      expect(() => audioController.playSpatialSfx('capture', 0, 1.0)).not.toThrow();
+
+      audioController.syncIntensityFromGameplay(0, false);
+      expect(audioController.getBgmIntensity()).toBe('normal');
+
+      audioController.syncIntensityFromGameplay(4, false);
+      expect(audioController.getBgmIntensity()).toBe('high');
+
+      audioController.syncIntensityFromGameplay(1, true);
+      expect(audioController.getBgmIntensity()).toBe('critical');
+    });
+  });
+
+  describe('Pilar 9: AA 3D Engine Suite (Living Sky Dome, Physics Debris, Style Rank D–SSS, Photo Mode & Overdrive)', () => {
+    it('computes all 7 Style Ranks (D through SSS) with escalating score multipliers and progress clamping', () => {
+      expect(STYLE_RANK_TIERS.map((t) => t.rank)).toEqual(['D', 'C', 'B', 'A', 'S', 'SS', 'SSS']);
+
+      const rD = computeStyleRank(0);
+      expect(rD.tier.rank).toBe('D');
+      expect(rD.tier.multiplier).toBe(1.0);
+      expect(rD.progress).toBe(0);
+
+      const rB = computeStyleRank(260);
+      expect(rB.tier.rank).toBe('B');
+      expect(rB.tier.multiplier).toBe(1.35);
+
+      const rS = computeStyleRank(850);
+      expect(rS.tier.rank).toBe('S');
+      expect(rS.tier.multiplier).toBe(2.0);
+
+      const rSSS = computeStyleRank(2500);
+      expect(rSSS.tier.rank).toBe('SSS');
+      expect(rSSS.tier.multiplier).toBe(3.0);
+      expect(rSSS.progress).toBe(1);
+      expect(rSSS.nextRankPoints).toBeNull();
+    });
+
+    it('provides valid procedural GLSL uniforms and shaders for the living cyberpunk sky dome', () => {
+      expect(CYBERPUNK_SKY_DOME_SHADER.uniforms.uTopColor.value).toBeInstanceOf(THREE.Color);
+      expect(CYBERPUNK_SKY_DOME_SHADER.uniforms.uHorizonColor.value).toBeInstanceOf(THREE.Color);
+      expect(CYBERPUNK_SKY_DOME_SHADER.uniforms.uAccentColor.value).toBeInstanceOf(THREE.Color);
+      expect(CYBERPUNK_SKY_DOME_SHADER.uniforms.uTime.value).toBe(0);
+      expect(CYBERPUNK_SKY_DOME_SHADER.vertexShader).toContain('gl_Position');
+      expect(CYBERPUNK_SKY_DOME_SHADER.fragmentShader).toContain('uAccentColor');
+    });
+
+    it('simulates bouncing 3D physics debris via InstancedMesh and disposes cleanly', () => {
+      const scene = new THREE.Scene();
+      const pool = new PhysicsDebrisPool3D(scene, 48);
+      expect(pool.getActiveCount()).toBe(0);
+
+      pool.spawn(0, 1.2, 0, 12, 0x22d3ee, 6.5);
+      expect(pool.getActiveCount()).toBe(12);
+
+      // Step physics across several frames to trigger gravity and floor bounce
+      for (let i = 0; i < 20; i++) {
+        pool.update(0.05);
+      }
+      expect(pool.getActiveCount()).toBeGreaterThanOrEqual(0);
+
+      // Advance past lifetime so shards expire back into the pool
+      for (let i = 0; i < 30; i++) {
+        pool.update(0.1);
+      }
+      expect(pool.getActiveCount()).toBe(0);
+
+      pool.dispose();
+      expect(scene.children.length).toBe(0);
+    });
+
+    it('exposes AA Intro Fly-In, Interactive Photo Mode, Style Rank, Finisher Slow-Mo, and Overdrive APIs on ThreeStageController', () => {
+      const proto = ThreeStageController.prototype;
+      expect(typeof proto.startIntroFlyIn).toBe('function');
+      expect(typeof proto.skipIntroFlyIn).toBe('function');
+      expect(typeof proto.isIntroActive).toBe('function');
+      expect(typeof proto.isPhotoModeActive).toBe('function');
+      expect(typeof proto.setPhotoMode).toBe('function');
+      expect(typeof proto.togglePhotoMode).toBe('function');
+      expect(typeof proto.adjustPhotoOrbit).toBe('function');
+      expect(typeof proto.resetPhotoCamera).toBe('function');
+      expect(typeof proto.capturePhotoSnapshot).toBe('function');
+      expect(typeof proto.registerStyleAction).toBe('function');
+      expect(typeof proto.resetStyleRank).toBe('function');
+      expect(typeof proto.getStyleSnapshot).toBe('function');
+      expect(typeof proto.setOverdriveHandler).toBe('function');
+      expect(typeof proto.activateOverdrive).toBe('function');
+      expect(typeof proto.triggerFinisherSlowMo).toBe('function');
+    });
+  });
 });
+

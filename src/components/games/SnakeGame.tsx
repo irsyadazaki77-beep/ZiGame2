@@ -10,7 +10,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  triggerMeshHitFlash
+  triggerMeshHitFlash,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { gameFx } from '../../utils/gameFx';
 import { Zap, Sparkles } from 'lucide-react';
@@ -76,6 +77,7 @@ export default function SnakeGame({
     resetSnakeRef.current();
     setSnakeLen(3);
     setTurboActive(false);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -208,6 +210,14 @@ export default function SnakeGame({
     bodyInstanced.frustumCulled = false;
     stage.scene.add(bodyInstanced);
 
+    // AA Cyber Snake Energy Ribbon Trail
+    const snakeRibbon = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 10 : 18,
+      radius: 0.22,
+      decayRate: 3.4,
+      color: 0x22c55e,
+    });
+
     // 3D Neon Apple Group (Core + Stem + Leaf)
     const appleGroup = new THREE.Group();
     const appleCore = new THREE.Mesh(
@@ -285,11 +295,29 @@ export default function SnakeGame({
     };
     resetSnakeRef.current();
 
+    // Register AA Overdrive Ultimate: Hyper Turbo + Tail Trim Breathing Room
+    stage.setOverdriveHandler(() => {
+      const st = snakeStateRef.current;
+      st.turboTimer = 7.0;
+      setTurboActive(true);
+      if (st.segments.length > 5) {
+        st.segments.splice(-2, 2);
+        setSnakeLen(st.segments.length);
+      }
+      addScore(160);
+      const hd = st.segments[0];
+      stage.debris.spawn(hd.x, 0.5, hd.z, 16, 0xfacc15, 8.5);
+      stage.spawnFloatingText('HYPER TURBO +160!', hd.x, 1.9, hd.z, '#fde047', { scale: 1.35 });
+      syncMeshes();
+    });
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       appleGroup.rotation.y = elapsed * 3;
       appleCore.position.y = 0.48 + Math.sin(elapsed * 5) * 0.1;
       const pulse = 1 + Math.sin(elapsed * 6.5) * 0.14;
       appleCore.scale.set(pulse, pulse, pulse);
+      snakeRibbon.update(dt);
 
       if (gameStateRef.current !== 'playing') return;
 
@@ -314,27 +342,43 @@ export default function SnakeGame({
       const hitWall = Math.abs(newHead.x) > GRID_HALF || Math.abs(newHead.z) > GRID_HALF;
       const hitSelf = st.segments.some((s) => s.x === newHead.x && s.z === newHead.z);
       if (hitWall || hitSelf) {
-        stage.particles.burst(st.segments[0].x, 0.5, st.segments[0].z, 36, 0xef4444, 9);
-        stage.triggerShockwave(st.segments[0].x, 0.08, st.segments[0].z, 0xef4444, 5.2, 0.48);
+        stage.triggerFinisherSlowMo(st.segments[0].x, 0.55, st.segments[0].z, 0xef4444);
         stage.spawnFloatingText('CRASH!', st.segments[0].x, 1.35, st.segments[0].z, '#ef4444', { scale: 1.35 });
-        stage.triggerTrauma(0.75);
         gameFx.triggerImpact('damage');
+        audioController.playSpatialSfx('explosion', st.segments[0].x / GRID_HALF, 0.85);
         audioController.playGameOver();
         triggerGameOver(scoreRef.current);
         return;
       }
 
       st.segments.unshift(newHead);
+      snakeRibbon.setColor(st.turboTimer > 0 ? 0xfacc15 : 0x22c55e);
+      snakeRibbon.pushPoint(newHead.x, 0.35, newHead.z);
 
       if (newHead.x === st.apple.x && newHead.z === st.apple.z) {
         const isTurbo = st.turboTimer > 0;
-        const earned = isTurbo ? 30 : 15;
+        const styleSnap = stage.registerStyleAction(
+          isTurbo ? 115 : 75,
+          isTurbo ? 18 : 13,
+          isTurbo ? 'TURBO FEAST!' : 'ENERGY APPLE'
+        );
+        const earned = Math.round((isTurbo ? 30 : 15) * styleSnap.multiplier);
         addScore(earned);
         setSnakeLen(st.segments.length);
         st.stepInterval = Math.max(0.085, st.stepInterval * 0.985);
         triggerMeshHitFlash(headGroup, 0.1, isTurbo ? 0xfacc15 : 0x22c55e);
         stage.particles.burst(newHead.x, 0.6, newHead.z, 22, isTurbo ? 0xfacc15 : 0x22c55e, 7);
-        stage.triggerShockwave(newHead.x, 0.08, newHead.z, isTurbo ? 0xfacc15 : 0x22c55e, 3.4, 0.4);
+        stage.triggerImpactJuice({
+          x: newHead.x,
+          y: 0.45,
+          z: newHead.z,
+          colorHex: isTurbo ? 0xfacc15 : 0x22c55e,
+          hitStopSec: isTurbo ? 0.032 : 0,
+          trauma: 0.22,
+          chromatic: isTurbo ? 0.45 : 0.22,
+          shockwaveRadius: 3.4,
+          debrisCount: 10,
+        });
         stage.spawnFloatingText(
           isTurbo ? `TURBO +${earned}!` : `+${earned}`,
           newHead.x,
@@ -343,19 +387,14 @@ export default function SnakeGame({
           isTurbo ? '#facc15' : '#22c55e',
           { scale: isTurbo ? 1.15 : 0.95 }
         );
-        stage.triggerTrauma(0.2);
-        if (isTurbo) {
-          audioController.playCombo(2);
-        } else {
-          audioController.playScore();
-        }
+        audioController.playSpatialSfx(isTurbo ? 'combo' : 'score', newHead.x / GRID_HALF, isTurbo ? 1.2 : 1.05);
         if (st.segments.length % 5 === 0) {
           st.turboTimer = 5.0;
           setTurboActive(true);
           stage.kickFov(4);
           stage.spawnFloatingText('TURBO MODE!', newHead.x, 1.9, newHead.z, '#38bdf8', { scale: 1.3 });
           gameFx.triggerImpact('powerup');
-          audioController.playPowerup();
+          audioController.playSpatialSfx('powerup', newHead.x / GRID_HALF, 1.2);
         }
         st.apple = pickFreeCoord(st.segments);
       } else {

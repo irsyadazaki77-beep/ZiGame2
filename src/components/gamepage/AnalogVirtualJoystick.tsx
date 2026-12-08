@@ -151,7 +151,7 @@ export const AnalogVirtualJoystick: React.FC<AnalogVirtualJoystickProps> = ({
       onTouchCancel={handleTouchEnd}
       onMouseDown={handleMouseDown}
       style={{ width: `${size}px`, height: `${size}px` }}
-      className="relative rounded-full bg-zinc-950/90 border border-indigo-500/30 backdrop-blur-md shadow-[0_0_20px_rgba(99,102,241,0.15)] flex items-center justify-center select-none touch-none cursor-pointer"
+      className="relative rounded-full bg-zinc-950/95 border border-indigo-500/35 shadow-[0_0_20px_rgba(99,102,241,0.15)] flex items-center justify-center select-none touch-none cursor-pointer"
       aria-label="Analog Virtual Joystick"
     >
       {/* 4 Cardinal Direction Glow Accents */}

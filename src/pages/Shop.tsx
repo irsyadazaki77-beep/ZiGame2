@@ -10,6 +10,7 @@ import { GachaMachineWidget } from '../components/shop/GachaMachineWidget';
 import { CoinGambleWidget } from '../components/shop/CoinGambleWidget';
 import { storageService } from '../services/storageService';
 import { economyService } from '../services/economyService';
+import { ThreeStageController } from '../utils/threeStage';
 
 interface ShopProps {
   profile: ProfileType;
@@ -36,11 +37,45 @@ const PREMIUM_THEMES: ShopItem[] = [
   { id: 'th_rose', name: '🌹 Neon Rose', type: 'theme', value: '#f43f5e', cost: 150, description: 'Tema mawar neon elektrik yang membawa energi warna merah lembut bergaya.', themePreviewBg: 'from-rose-400 via-pink-700 to-zinc-950' },
 ];
 
+interface Vfx3DCosmeticItem {
+  id: string;
+  name: string;
+  hexNum: number;
+  hexCss: string;
+  cost: number;
+  description: string;
+}
+
+const VFX_3D_ITEMS: Vfx3DCosmeticItem[] = [
+  { id: 'vfx_cyan_pulse', name: '💠 Cyber Cyan Pulse', hexNum: 0x22d3ee, hexCss: '#22d3ee', cost: 0, description: 'Gelombang kejut 3D cyan standar studio dengan kilau plasma murni.' },
+  { id: 'vfx_solar_nova', name: '☀️ Solar Nova Gold', hexNum: 0xfacc15, hexCss: '#facc15', cost: 140, description: 'Cincin kejut emas matahari saat menghancurkan target dan boss 3D.' },
+  { id: 'vfx_emerald_bio', name: '🧪 Emerald Matrix Bio', hexNum: 0x10b981, hexCss: '#10b981', cost: 160, description: 'Gelombang matriks zamrud bio-siber di seluruh 40 arena 3D.' },
+  { id: 'vfx_crimson_overdrive', name: '⚡ Crimson Overdrive', hexNum: 0xf43f5e, hexCss: '#f43f5e', cost: 180, description: 'Ledakan cincin plasma merah tua berintensitas tinggi untuk mode Hardcore.' },
+  { id: 'vfx_violet_void', name: '🌌 Violet Void Weaver', hexNum: 0xa855f7, hexCss: '#a855f7', cost: 200, description: 'Efek distorsi partikel ungu kosmik dari dimensi Void Walkers.' },
+  { id: 'vfx_magenta_flux', name: '🌸 Hyper Magenta Flux', hexNum: 0xec4899, hexCss: '#ec4899', cost: 220, description: 'Kilatan gelombang kejut synthwave magenta berenergi maksimum.' },
+];
+
 export default function Shop({ profile, onUpdateProfile }: ShopProps) {
   const [unlockedAvatars, setUnlockedAvatars] = useState<string[]>(() => storageService.getUnlockedAvatars());
   const [unlockedThemes, setUnlockedThemes] = useState<string[]>(() => storageService.getUnlockedThemes());
+  const [unlockedVfxIds, setUnlockedVfxIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('zigame_unlocked_vfx3d');
+      return raw ? JSON.parse(raw) : ['vfx_cyan_pulse'];
+    } catch {
+      return ['vfx_cyan_pulse'];
+    }
+  });
+  const [equippedVfxHex, setEquippedVfxHex] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('zigame_equipped_vfx_color');
+      return raw ? Number(raw) : 0x22d3ee;
+    } catch {
+      return 0x22d3ee;
+    }
+  });
 
-  const [tab, setTab] = useState<'all' | 'avatars' | 'themes'>('all');
+  const [tab, setTab] = useState<'all' | 'avatars' | 'themes' | 'vfx3d'>('all');
   const [gachaState, setGachaState] = useState<'idle' | 'spinning' | 'revealed'>('idle');
   const [gachaReward, setGachaReward] = useState<ShopItem | null>(null);
   const [gachaPreviewItem, setGachaPreviewItem] = useState<ShopItem | null>(null);
@@ -267,6 +302,90 @@ export default function Shop({ profile, onUpdateProfile }: ShopProps) {
           </span>
         </div>
 
+        {tab === 'vfx3d' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="vfx3d-catalog">
+            {VFX_3D_ITEMS.map((vfx) => {
+              const isUnlocked = unlockedVfxIds.includes(vfx.id);
+              const isEquipped = equippedVfxHex === vfx.hexNum;
+              return (
+                <div
+                  key={vfx.id}
+                  className="bg-[#0f131c] hover:bg-[#151a26] border border-white/[0.06] hover:border-cyan-500/40 rounded-2xl p-5 flex flex-col justify-between transition-all duration-200 shadow-sm"
+                >
+                  <div>
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-zinc-950 border border-white/10 flex items-center justify-center mb-3.5 shadow-inner">
+                      <div
+                        className="w-8 h-8 rounded-full border-2 border-white/40"
+                        style={{
+                          backgroundColor: vfx.hexCss,
+                          boxShadow: `0 0 18px ${vfx.hexCss}`,
+                        }}
+                      />
+                    </div>
+                    <div className="text-center space-y-1">
+                      <h3 className="font-display font-bold text-xs sm:text-sm text-white uppercase tracking-wide">
+                        {vfx.name}
+                      </h3>
+                      <p className="text-xs text-zinc-400 font-sans leading-relaxed">
+                        {vfx.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5">
+                    {isEquipped ? (
+                      <div className="w-full py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono font-bold text-xs rounded-xl flex items-center justify-center gap-1.5">
+                        <Check size={14} /> VFX 3D AKTIF
+                      </div>
+                    ) : isUnlocked ? (
+                      <button
+                        onClick={() => {
+                          audio.playCoin();
+                          setEquippedVfxHex(vfx.hexNum);
+                          try {
+                            localStorage.setItem('zigame_equipped_vfx_color', String(vfx.hexNum));
+                          } catch {}
+                          ThreeStageController.getActiveStage()?.setEquippedVfxColor(vfx.hexNum);
+                          showToast('VFX 3D Dipasang!', `${vfx.name} kini aktif di seluruh arena 3D.`, 'success', '✨');
+                        }}
+                        className="w-full py-2 bg-[#151a26] hover:bg-zinc-800 text-zinc-200 hover:text-white font-mono font-bold text-xs rounded-xl border border-white/10 transition cursor-pointer"
+                      >
+                        PASANG VFX 3D
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          if (profile.coins < vfx.cost) {
+                            audio.playHit();
+                            showToast('Koin Kurang', 'Koin Anda belum cukup untuk membeli efek VFX 3D ini.', 'error');
+                            return;
+                          }
+                          audio.playCoin();
+                          const nextUnlocked = [...unlockedVfxIds, vfx.id];
+                          setUnlockedVfxIds(nextUnlocked);
+                          setEquippedVfxHex(vfx.hexNum);
+                          try {
+                            localStorage.setItem('zigame_unlocked_vfx3d', JSON.stringify(nextUnlocked));
+                            localStorage.setItem('zigame_equipped_vfx_color', String(vfx.hexNum));
+                          } catch {}
+                          ThreeStageController.getActiveStage()?.setEquippedVfxColor(vfx.hexNum);
+                          onUpdateProfile({
+                            ...profile,
+                            coins: profile.coins - vfx.cost,
+                          });
+                          showToast('VFX 3D Dibeli & Dipasang!', `${vfx.name} telah aktif di seluruh game 3D!`, 'success', '⚡');
+                        }}
+                        className="w-full py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-mono font-bold text-xs rounded-xl shadow-sm transition active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        BELI VFX ({vfx.cost}🪙)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {visibleItems.map((item) => {
             const isUnlocked = item.type === 'avatar' 
@@ -336,6 +455,7 @@ export default function Shop({ profile, onUpdateProfile }: ShopProps) {
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Guide Modal Popup */}

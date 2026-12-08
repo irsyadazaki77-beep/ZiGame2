@@ -796,6 +796,26 @@ export const CANONICAL_GAME_REGISTRY: Record<CanonicalGameId, GameRegistryItem> 
     controlType: 'none',
     supportedInputs: ['mouse', 'touch', 'keyboard'],
     avgDuration: '5-20 mins'
+  },
+  'boss-raid': {
+    id: 'boss-raid',
+    title: 'Titan Boss Raid 3D',
+    description: 'Pertempuran Boss Raid Arena 3D Cyberpunk AA melawan Chrono-Titan Omega! Hancurkan pelindung orbital, incar reaktor inti untuk serangan Critical, hindari laser penyapu, dan lepaskan Overdrive Ion Strike.',
+    genre: '3D Boss Raid / Action',
+    difficulty: 'Hard',
+    thumbnail: '/images/thumb_titan_boss_raid_3d.svg',
+    layout: 'landscape',
+    component: lazy(() => import('../components/games/TitanBossRaidGame')),
+    themeColor: '#22d3ee',
+    accentShadow: 'shadow-[0_0_18px_rgba(34,211,238,0.28)]',
+    icon: '👾',
+    controls: 'WASD + Space / Shift / Q',
+    controlsHint: 'Desktop: WASD/Panah gerak, Spasi tembak, Shift dash, Q Overdrive · Mobile: Kontrol Arena 3D di layar',
+    featured: true,
+    tier: 'flagship',
+    controlType: 'none',
+    supportedInputs: ['keyboard', 'touch', 'gamepad', 'mouse'],
+    avgDuration: '3-8 mins'
   }
 };
 

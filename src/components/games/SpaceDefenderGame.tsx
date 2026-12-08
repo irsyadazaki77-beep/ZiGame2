@@ -467,7 +467,11 @@ export default function SpaceDefenderGame({
       if (ps.shootCooldown <= 0) {
         const rate = ps.weapon === 'rapid' ? 0.11 : fireHeld ? 0.16 : 0.21;
         ps.shootCooldown = rate;
-        audioController.playLaser();
+        audioController.playSpatialSfx(
+          'laser',
+          Math.max(-0.9, Math.min(0.9, ps.x / ARENA_HALF_W)),
+          ps.weapon === 'rapid' ? 1.2 : 1.0
+        );
         if (ps.weapon === 'single' || ps.weapon === 'rapid') {
           spawnBullet(ps.x, ps.z - 1.1, 0, -24, false, 0x22d3ee);
         } else if (ps.weapon === 'dual') {
@@ -512,8 +516,17 @@ export default function SpaceDefenderGame({
                 triggerMeshHitFlash(shipPartsRef.current?.group, 0.12, 0x22d3ee);
                 stage.particles.burst(ps.x, 0.65, ps.z, 22, 0x22d3ee, 8);
                 stage.spawnFloatingText('SHIELD DOWN!', ps.x, 1.5, ps.z, '#22d3ee', { scale: 1.05 });
-                stage.triggerTrauma(0.35);
-                audioController.playShield();
+                stage.triggerImpactJuice({
+                  x: ps.x,
+                  y: 0.65,
+                  z: ps.z,
+                  colorHex: 0x22d3ee,
+                  hitStopSec: 0.035,
+                  trauma: 0.38,
+                  chromatic: 0.55,
+                  shockwaveRadius: 3.4
+                });
+                audioController.playSpatialSfx('hit', Math.max(-0.9, Math.min(0.9, ps.x / ARENA_HALF_W)), 1.05);
               } else {
                 ps.lives -= 1;
                 setLives(ps.lives);
@@ -521,14 +534,25 @@ export default function SpaceDefenderGame({
                 triggerMeshHitFlash(shipPartsRef.current?.group, 0.14, 0xf43f5e);
                 stage.particles.burst(ps.x, 0.65, ps.z, 32, 0xef4444, 10);
                 stage.spawnFloatingText('-1 HULL', ps.x, 1.5, ps.z, '#f43f5e', { scale: 1.1 });
-                stage.triggerTrauma(0.65);
+                stage.triggerImpactJuice({
+                  x: ps.x,
+                  y: 0.65,
+                  z: ps.z,
+                  colorHex: 0xf43f5e,
+                  hitStopSec: 0.05,
+                  trauma: 0.68,
+                  chromatic: 0.85,
+                  fovKick: -4,
+                  shockwaveRadius: 4.2
+                });
                 gameFx.triggerImpact('damage');
+                audioController.syncIntensityFromGameplay(ps.combo, ps.lives <= 1);
                 if (ps.lives <= 0) {
                   audioController.playGameOver();
                   triggerGameOver(scoreRef.current);
                   return;
                 }
-                audioController.playHit();
+                audioController.playSpatialSfx('hit', Math.max(-0.9, Math.min(0.9, ps.x / ARENA_HALF_W)), 0.78);
               }
             }
           }
@@ -610,17 +634,31 @@ export default function SpaceDefenderGame({
               isCmd ? '#facc15' : mult > 1 ? '#38bdf8' : '#f43f5e',
               { scale: isCmd ? 1.3 : 0.92 }
             );
-            stage.triggerTrauma(isCmd ? 0.55 : 0.22);
+            const enemyPan = Math.max(-0.9, Math.min(0.9, ex / ARENA_HALF_W));
             if (isCmd) {
+              stage.triggerImpactJuice({
+                x: ex,
+                y: 0.65,
+                z: ez,
+                colorHex: 0xf59e0b,
+                hitStopSec: 0.055,
+                trauma: 0.58,
+                chromatic: 0.78,
+                fovKick: 4.5,
+                shockwaveRadius: 5.6
+              });
               stage.triggerSlowMo(0.38, 0.25);
-              stage.kickFov(4.5);
               gameFx.triggerImpact('milestone');
-            }
-            if (ps.combo > 1) {
-              audioController.playCombo(ps.combo);
+              audioController.playSpatialSfx('explosion', enemyPan, 0.82);
             } else {
-              audioController.playExplosion();
+              stage.triggerTrauma(0.22);
+              if (ps.combo > 2) {
+                audioController.playSpatialSfx('combo', enemyPan, 1 + Math.min(0.45, ps.combo * 0.03));
+              } else {
+                audioController.playSpatialSfx('explosion', enemyPan, 1.05);
+              }
             }
+            audioController.syncIntensityFromGameplay(ps.combo, ps.wave >= 3 || isCmd);
 
             if (Math.random() < 0.16) {
               spawnPowerUp(ex, ez);
@@ -684,10 +722,12 @@ export default function SpaceDefenderGame({
 
         if (Math.hypot(p.x - ps.x, p.z - ps.z) < 1.1) {
           const pType = p.type;
+          const pPan = Math.max(-0.9, Math.min(0.9, p.x / ARENA_HALF_W));
           powerUpPool.release(i);
-          audioController.playPowerup();
+          audioController.playSpatialSfx('powerup', pPan, 1.1);
           stage.particles.burst(ps.x, 0.65, ps.z, 24, 0x10b981, 7);
           stage.kickFov(-3.5);
+          stage.triggerChromaticPulse(0.35);
 
           if (pType === 'shield') {
             ps.shield = true;
@@ -701,7 +741,18 @@ export default function SpaceDefenderGame({
               }
               ePool.releaseAll();
             }
-            stage.triggerTrauma(0.8);
+            stage.triggerImpactJuice({
+              x: ps.x,
+              y: 0.65,
+              z: ps.z,
+              colorHex: 0xf59e0b,
+              hitStopSec: 0.065,
+              trauma: 0.85,
+              chromatic: 0.95,
+              fovKick: 6,
+              shockwaveRadius: 9.0
+            });
+            audioController.playSpatialSfx('explosion', 0, 0.72);
             stage.triggerSlowMo(0.35, 0.3);
           } else {
             ps.weapon = pType;

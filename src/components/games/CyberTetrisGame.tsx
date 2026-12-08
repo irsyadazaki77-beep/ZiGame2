@@ -160,6 +160,8 @@ export default function CyberTetrisGame({
       }
     }
 
+    const piecePan = Math.max(-0.9, Math.min(0.9, (t.px - COLS * 0.5) / (COLS * 0.5)));
+
     if (cleared > 0) {
       t.lines += cleared;
       t.level = 1 + Math.floor(t.lines / 5);
@@ -169,7 +171,17 @@ export default function CyberTetrisGame({
       const clearLabel = ['', 'SINGLE!', 'DOUBLE!', 'TRIPLE!', 'TETRIS!'][Math.min(4, cleared)];
       addScore(pts);
       stage?.particles.burst(0, 4, 0, 28 * cleared, 0x22d3ee, 8.5);
-      stage?.triggerShockwave(0, 0.08, 0, cleared >= 4 ? 0xfacc15 : 0x22d3ee, 4.8, 0.5);
+      stage?.triggerImpactJuice({
+        x: 0,
+        y: 3.5,
+        z: 0,
+        colorHex: cleared >= 4 ? 0xfacc15 : 0x22d3ee,
+        hitStopSec: cleared >= 3 ? 0.055 : 0.035,
+        trauma: 0.28 + cleared * 0.12,
+        chromatic: cleared >= 4 ? 0.88 : 0.45 + cleared * 0.1,
+        fovKick: cleared >= 2 ? 2 + cleared : 0,
+        shockwaveRadius: 4.5 + cleared
+      });
       stage?.spawnFloatingText(
         `${clearLabel} +${pts}`,
         0,
@@ -178,12 +190,11 @@ export default function CyberTetrisGame({
         cleared >= 4 ? '#facc15' : '#22d3ee',
         { scale: cleared >= 4 ? 1.4 : 1.15 }
       );
-      stage?.triggerTrauma(0.32);
-      if (cleared >= 2) stage?.kickFov(4);
-      audioController.playCombo(cleared + 1);
+      audioController.playSpatialSfx('combo', piecePan, 1 + cleared * 0.14);
+      audioController.syncIntensityFromGameplay(cleared * 2 + t.level, t.level >= 4);
     } else {
       addScore(10);
-      audioController.playClick();
+      audioController.playSpatialSfx('hit', piecePan, 1.25);
     }
 
     spawnNextPiece();
@@ -221,7 +232,9 @@ export default function CyberTetrisGame({
     while (!collides(t.board, t.piece, t.px, t.py + 1)) {
       t.py += 1;
     }
-    stageRef.current?.triggerTrauma(0.2);
+    stageRef.current?.triggerTrauma(0.24);
+    stageRef.current?.triggerHitStop(0.022);
+    stageRef.current?.triggerChromaticPulse(0.28);
     lockPiece();
   }, [collides, lockPiece]);
 

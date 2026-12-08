@@ -91,22 +91,49 @@ export default function HexDominionGame({
       const stage = stageRef.current;
       const tiles = tilesRef.current;
 
+      const pan = Math.max(-0.9, Math.min(0.9, targetTile.x / 5.5));
+      const wasEnemy = targetTile.owner === 'ai';
+
       // Player action: Reinforce owned tile or capture adjacent neutral/enemy tile
       if (targetTile.owner === 'player') {
         targetTile.power += 2;
         addScore(20);
         stage?.spawnFloatingText('FORTIFY +20', targetTile.x, 1.45, targetTile.z, '#38bdf8', { scale: 1.0 });
-        audioController.playPowerup();
+        stage?.triggerShockwave(targetTile.x, 0.08, targetTile.z, 0x38bdf8, 2.4, 0.36);
+        stage?.triggerChromaticPulse(0.24);
+        audioController.playSpatialSfx('powerup', pan, 1.08);
       } else {
         targetTile.owner = 'player';
         targetTile.power = Math.max(2, targetTile.power);
-        addScore(45);
-        stage?.spawnFloatingText('CAPTURED +45!', targetTile.x, 1.55, targetTile.z, '#818cf8', { scale: 1.15 });
-        audioController.playScore();
+        addScore(wasEnemy ? 65 : 45);
+        stage?.spawnFloatingText(
+          wasEnemy ? 'CONQUERED +65!' : 'CAPTURED +45!',
+          targetTile.x,
+          1.55,
+          targetTile.z,
+          wasEnemy ? '#facc15' : '#818cf8',
+          { scale: wasEnemy ? 1.25 : 1.15 }
+        );
+        if (wasEnemy) {
+          stage?.triggerImpactJuice({
+            x: targetTile.x,
+            y: 0.65,
+            z: targetTile.z,
+            colorHex: 0x6366f1,
+            hitStopSec: 0.045,
+            trauma: 0.42,
+            chromatic: 0.62,
+            fovKick: 3,
+            shockwaveRadius: 3.6
+          });
+          audioController.playSpatialSfx('capture', pan, 1.05);
+        } else {
+          stage?.triggerShockwave(targetTile.x, 0.08, targetTile.z, 0x38bdf8, 2.4, 0.36);
+          audioController.playSpatialSfx('combo', pan, 1.0);
+        }
       }
       syncTileVisuals(targetTile);
       stage?.particles.burst(targetTile.x, 0.85, targetTile.z, 22, 0x6366f1, 6.8);
-      stage?.triggerShockwave(targetTile.x, 0.08, targetTile.z, 0x38bdf8, 2.4, 0.36);
 
       // AI Counter-Move
       const aiCandidates = tiles.filter((t) => t.owner !== 'ai');
@@ -120,6 +147,8 @@ export default function HexDominionGame({
         }
         syncTileVisuals(aiPick);
         stage?.particles.burst(aiPick.x, 0.85, aiPick.z, 14, 0xef4444, 5.5);
+        stage?.triggerShockwave(aiPick.x, 0.08, aiPick.z, 0xef4444, 2.2, 0.32);
+        audioController.playSpatialSfx('hit', Math.max(-0.9, Math.min(0.9, aiPick.x / 5.5)), 0.78);
       }
 
       const pCount = tiles.filter((t) => t.owner === 'player').length;
@@ -127,12 +156,23 @@ export default function HexDominionGame({
       setPlayerHexes(pCount);
       setAiHexes(aCount);
       setTurnCount((c) => c + 1);
+      audioController.syncIntensityFromGameplay(pCount, aCount >= pCount && aCount >= 6);
 
       if (pCount === 0 || aCount === 0 || tiles.every((t) => t.owner !== 'neutral')) {
         if (pCount >= aCount) {
           addScore(200);
           audioController.playLevelUp();
-          stage?.kickFov(5);
+          stage?.triggerImpactJuice({
+            x: 0,
+            y: 0.8,
+            z: 0,
+            colorHex: 0xfacc15,
+            hitStopSec: 0.06,
+            trauma: 0.52,
+            chromatic: 0.8,
+            fovKick: 5,
+            shockwaveRadius: 7.5
+          });
           resetBoardRef.current();
         } else {
           audioController.playGameOver();

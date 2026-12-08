@@ -13,7 +13,7 @@ interface TopBarProps {
   onToggleSidebar?: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ 
+export const TopBar: React.FC<TopBarProps> = React.memo(({ 
   isSidebarCollapsed, 
   onToggleSidebar 
 }) => {
@@ -33,8 +33,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   useEffect(() => {
     const updateTime = () => {
-      const now = new Date();
-      setSystemTime(now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const next = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      setSystemTime((prev) => (prev === next ? prev : next));
     };
 
     updateTime();
@@ -50,7 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => navigate('/')}
           className="md:hidden flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none min-w-0"
         >
-          <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-600/20 shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center shadow-md shadow-cyan-500/20 shrink-0">
             <Gamepad2 className="w-3.5 h-3.5 text-white" />
           </div>
           <span className="font-display font-black tracking-wider text-xs sm:text-sm text-text-primary truncate">ZIGAME</span>
@@ -76,17 +77,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Cloud size={13} className="text-emerald-400 shrink-0" />
               <span className="text-emerald-400 font-semibold">Cloud Sync Aktif</span>
               <span className="text-text-muted">•</span>
-              <span className="text-text-secondary font-mono text-[11px]">{systemTime}</span>
+              <span className="text-text-secondary font-mono text-[11px] tabular-nums">{systemTime}</span>
             </div>
           ) : (
             <button
               onClick={() => navigate('/profile')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25 text-amber-400 text-[11px] font-mono transition cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25 text-amber-400 text-[11px] font-mono transition cursor-pointer whitespace-nowrap"
               title="Mode Tamu Offline — Ranked leaderboard dan sinkronisasi dompet cloud memerlukan login"
             >
               <CloudOff size={12} className="shrink-0" />
               <span className="font-bold">Mode Tamu Offline</span>
-              <span className="hidden lg:inline text-amber-300/80">• Masuk untuk Ranked & Cloud Wallet</span>
+              <span className="hidden lg:inline text-amber-300/80">· Masuk untuk Ranked &amp; Cloud Wallet</span>
             </button>
           )}
         </div>
@@ -129,12 +130,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Shop Coin Button */}
         <button
           onClick={() => navigate('/shop')}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-surface-subtle hover:bg-surface-card-hover border border-border-subtle rounded-full transition-colors cursor-pointer text-xs active:scale-95"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-surface-subtle hover:bg-surface-card-hover border border-border-subtle rounded-full transition-colors cursor-pointer text-xs active:scale-95 whitespace-nowrap"
           title="Buka Toko Kosmetik"
           aria-label="Koin Toko"
         >
           <span className="text-xs">🪙</span>
-          <span className="text-[11px] sm:text-xs font-mono font-bold text-amber-500">
+          <span className="text-[11px] sm:text-xs font-mono font-bold text-amber-500 tabular-nums">
             {formatNumber(profile.coins)}
           </span>
         </button>
@@ -142,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* User Profile Pill */}
         <button
           onClick={() => navigate('/profile')}
-          className="flex items-center gap-2 bg-surface-subtle hover:bg-surface-card-hover border border-border-subtle rounded-full p-1 sm:pr-3 transition-colors cursor-pointer group active:scale-95 text-text-primary"
+          className="flex items-center gap-2 bg-surface-subtle hover:bg-surface-card-hover border border-border-subtle rounded-full p-1 sm:pr-3 transition-colors cursor-pointer group active:scale-95 text-text-primary whitespace-nowrap"
           aria-label="Profil Pengguna"
         >
           <div 
@@ -152,15 +153,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             {profile.avatar}
           </div>
           <div className="flex-col text-left hidden sm:flex">
-            <span className="text-xs font-bold text-text-primary group-hover:text-accent-primary transition truncate max-w-[90px] lg:max-w-[120px] leading-tight">
+            <span className="text-xs font-bold text-text-primary group-hover:text-cyan-400 transition truncate max-w-[90px] lg:max-w-[120px] leading-tight">
               {profile.name}
             </span>
-            <span className="text-[10px] font-mono text-text-secondary leading-tight">
-              LVL {profile.level || 1}
+            <span className="text-[10px] font-mono text-text-secondary leading-tight tabular-nums">
+              {(profile.prestigeLevel || 0) > 0 ? `P${profile.prestigeLevel} · ` : ''}LVL {profile.level || 1}
             </span>
           </div>
         </button>
       </div>
     </header>
   );
-};
+});

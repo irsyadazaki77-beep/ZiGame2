@@ -296,6 +296,7 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
     timeLeftRef.current = 75;
     lastTimeShownRef.current = 75;
     setTimeLeft(75);
+    stageRef.current?.resetStyleRank();
     loadHole(1);
 
     startWithCountdown(() => {
@@ -661,7 +662,20 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
     let trailTimer = 0;
     _camSmoothPos.set(0, 9.5, 11.5);
 
+    // Register AA Overdrive Ultimate: Chrono Putt Time & Score Boost
+    stage.setOverdriveHandler(() => {
+      const st = golfStateRef.current;
+      timeLeftRef.current = Math.min(99, timeLeftRef.current + 18);
+      const nextSec = Math.ceil(timeLeftRef.current);
+      lastTimeShownRef.current = nextSec;
+      setTimeLeft(nextSec);
+      addScore(150);
+      stage.debris.spawn(st.ballX, 0.35, st.ballZ, 16, 0x10b981, 7.5);
+      showBanner('CHRONO PUTT +18s & +150!');
+    });
+
     stage.startLoop((dt) => {
+      if (dt <= 0) return;
       const delta = Math.min(dt, 0.05);
       const st = golfStateRef.current;
 
@@ -754,9 +768,19 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
               const dot = st.vx * nx + st.vz * nz;
               st.vx = (st.vx - 2 * dot * nx) * 1.05;
               st.vz = (st.vz - 2 * dot * nz) * 1.05;
-              audioController.playScore();
+              audioController.playSpatialSfx('bounce', st.ballX / (COURSE_W * 0.5), 1.15);
               screenShake.trigger('light');
-              stage.cameraRig.addTrauma(0.32);
+              stage.registerStyleAction(65, 14, 'BUMPER TRICKSHOT');
+              stage.triggerImpactJuice({
+                x: st.ballX,
+                y: 0.35,
+                z: st.ballZ,
+                colorHex: 0xfacc15,
+                trauma: 0.3,
+                chromatic: 0.35,
+                shockwaveRadius: 2.2,
+                debrisCount: 8,
+              });
               stage.particles.burst(st.ballX, 0.35, st.ballZ, 12, 0xfacc15, 5.5);
             }
           }
@@ -774,7 +798,7 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
                 st.ballZ = w.z + Math.sign(dz) * halfWD;
                 st.vz *= -0.8;
               }
-              audioController.playHit();
+              audioController.playSpatialSfx('bounce', st.ballX / (COURSE_W * 0.5), 0.92);
               stage.cameraRig.addTrauma(0.16);
             }
           }
@@ -782,25 +806,43 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
           const distCup = Math.hypot(st.ballX - st.layout.holeX, st.ballZ - st.layout.holeZ);
           const speed = Math.hypot(st.vx, st.vz);
           if (distCup < CUP_RADIUS && speed < 10.5) {
-            audioController.playWin();
+            audioController.playSpatialSfx('powerup', st.layout.holeX / (COURSE_W * 0.5), 1.25);
             screenShake.trigger('medium');
-            stage.cameraRig.addTrauma(0.45);
-            stage.cameraRig.kickFov(4);
-            stage.particles.burst(st.layout.holeX, 0.35, st.layout.holeZ, 30, 0xa855f7, 8);
             const diff = strokesRef.current - st.layout.par;
-            const label =
-              strokesRef.current === 1
-                ? 'HOLE IN ONE! +300'
-                : diff < 0
-                ? 'BIRDIE! +200'
-                : diff === 0
-                ? 'PAR! +140'
-                : 'BOGEY +90';
-            const pts =
-              strokesRef.current === 1 ? 300 : diff < 0 ? 200 : diff === 0 ? 140 : 90;
+            const isAce = strokesRef.current === 1;
+            const styleSnap = stage.registerStyleAction(
+              isAce ? 320 : diff < 0 ? 190 : 120,
+              isAce ? 38 : 22,
+              isAce ? 'HOLE IN ONE!' : diff < 0 ? 'BIRDIE!' : 'PAR SINK'
+            );
+            const basePts = isAce ? 300 : diff < 0 ? 200 : diff === 0 ? 140 : 90;
+            const pts = Math.round(basePts * styleSnap.multiplier);
+            const label = isAce
+              ? `HOLE IN ONE! +${pts}`
+              : diff < 0
+              ? `BIRDIE! +${pts}`
+              : diff === 0
+              ? `PAR! +${pts}`
+              : `BOGEY +${pts}`;
+            if (isAce) {
+              stage.triggerFinisherSlowMo(st.layout.holeX, 0.5, st.layout.holeZ, 0xfacc15);
+            } else {
+              stage.triggerImpactJuice({
+                x: st.layout.holeX,
+                y: 0.4,
+                z: st.layout.holeZ,
+                colorHex: 0xa855f7,
+                trauma: 0.45,
+                fovKick: 4,
+                chromatic: 0.5,
+                shockwaveRadius: 4.5,
+                debrisCount: 14,
+              });
+            }
+            stage.particles.burst(st.layout.holeX, 0.35, st.layout.holeZ, 30, 0xa855f7, 8);
             addScore(pts);
-            stage.spawnFloatingText(label, st.layout.holeX, 1.4, st.layout.holeZ, strokesRef.current === 1 ? '#facc15' : '#a855f7', {
-              scale: strokesRef.current === 1 ? 1.4 : 1.2
+            stage.spawnFloatingText(label, st.layout.holeX, 1.4, st.layout.holeZ, isAce ? '#facc15' : '#a855f7', {
+              scale: isAce ? 1.4 : 1.2
             });
             timeLeftRef.current = Math.min(90, timeLeftRef.current + 10);
             const nextSec = Math.ceil(timeLeftRef.current);

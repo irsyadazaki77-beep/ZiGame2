@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { GameStats } from '../types';
 import { Search, Gamepad2, SlidersHorizontal, Star, Flame, Trophy, Award, Smartphone, Zap, Clock, Shield, Sparkles, Filter, X } from 'lucide-react';
@@ -66,15 +66,19 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
     }
   });
 
-  const toggleFavorite = (e: React.MouseEvent, gameId: string) => {
+  const toggleFavorite = useCallback((e: React.MouseEvent, gameId: string) => {
     e.stopPropagation();
     audioController.playCoin();
-    const updated = favorites.includes(gameId)
-      ? favorites.filter(id => id !== gameId)
-      : [...favorites, gameId];
-    setFavorites(updated);
-    localStorage.setItem('arcade_favorite_games', JSON.stringify(updated));
-  };
+    setFavorites((prev) => {
+      const updated = prev.includes(gameId)
+        ? prev.filter(id => id !== gameId)
+        : [...prev, gameId];
+      try {
+        localStorage.setItem('arcade_favorite_games', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  }, []);
 
   const getCategoryFromGenre = (genre?: string) => {
     if (!genre) return 'action';
@@ -398,9 +402,9 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
               <GameCard
                 key={`featured-${game.id}`}
                 game={game}
-                onClick={() => onSelectGame(game.id)}
+                onSelect={onSelectGame}
                 isFavorite={favorites.includes(game.id)}
-                onToggleFavorite={(e) => toggleFavorite(e, game.id)}
+                onToggleFavorite={toggleFavorite}
               />
             ))}
           </div>
@@ -420,9 +424,9 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
               <GameCard
                 key={game.id}
                 game={game}
-                onClick={() => onSelectGame(game.id)}
+                onSelect={onSelectGame}
                 isFavorite={favorites.includes(game.id)}
-                onToggleFavorite={(e) => toggleFavorite(e, game.id)}
+                onToggleFavorite={toggleFavorite}
               />
             ))
           ) : (

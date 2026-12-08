@@ -33,7 +33,7 @@ export const GameHUDBar: React.FC<GameHUDBarProps> = ({
   const isRankedEligible = RANKED_GAME_ALLOWLIST.includes(activeGame.id as any);
 
   return (
-    <div className="relative flex-none w-full max-w-5xl xl:max-w-6xl mt-1 sm:mt-2 bg-zinc-900/90 border border-white/[0.06] backdrop-blur-md px-2 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl flex flex-row items-center justify-between gap-1 sm:gap-2.5 font-sans shadow-lg shadow-black/20 overflow-hidden">
+    <div className="relative flex-none w-full max-w-5xl xl:max-w-6xl mt-1 sm:mt-2 bg-zinc-900/95 border border-white/[0.06] px-2 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl flex flex-row items-center justify-between gap-1 sm:gap-2.5 font-sans shadow-lg shadow-black/20 overflow-hidden">
       {/* Left: Score & Highscore indicators */}
       <div className="flex items-center gap-1 sm:gap-2 min-w-0">
         <div 

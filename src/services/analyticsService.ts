@@ -1,5 +1,6 @@
 import { AnalyticsEvent, AnalyticsEventType } from '../types';
 import { logger } from '../utils/logger';
+import { fetchWithTimeout } from '../utils/resilience';
 
 class AnalyticsService {
   private buffer: AnalyticsEvent[] = [];
@@ -10,9 +11,8 @@ class AnalyticsService {
 
   constructor() {
     this.loadBuffer();
-    // Flush buffered events every 45 seconds or on page unload
     if (typeof window !== 'undefined') {
-      window.addEventListener('beforeunload', () => this.flush());
+      window.addEventListener('pagehide', () => this.flushWithBeacon());
     }
   }
 
@@ -20,7 +20,8 @@ class AnalyticsService {
     try {
       const saved = localStorage.getItem(this.STORAGE_KEY);
       if (saved) {
-        this.buffer = JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        this.buffer = Array.isArray(parsed) ? parsed.slice(-100) : [];
       }
     } catch {
       this.buffer = [];
@@ -33,6 +34,21 @@ class AnalyticsService {
     } catch {
       // Storage quota safety
     }
+  }
+
+  private flushWithBeacon(): void {
+    if (this.buffer.length === 0) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && navigator.onLine !== false) {
+      const eventsToSend = [...this.buffer];
+      const payload = new Blob([JSON.stringify({ events: eventsToSend })], { type: 'application/json' });
+      const queued = navigator.sendBeacon('/api/analytics/events', payload);
+      if (queued) {
+        this.buffer = [];
+        this.saveBuffer();
+        return;
+      }
+    }
+    void this.flush();
   }
 
   public track(
@@ -66,32 +82,41 @@ class AnalyticsService {
     }
 
     this.buffer.push(event);
+    if (this.buffer.length > 100) {
+      this.buffer = this.buffer.slice(-100);
+    }
     this.saveBuffer();
     this.updateAggregatedMetrics(event);
 
     logger.debug(`[Analytics] Tracked ${eventType}`, { code: 'ANALYTICS_EVENT', context: { eventType, gameId: params.gameId } });
 
     if (this.buffer.length >= 10) {
-      this.flush();
+      void this.flush();
     }
   }
 
   public async flush(): Promise<void> {
     if (this.buffer.length === 0) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
     const eventsToSend = [...this.buffer];
     this.buffer = [];
     this.saveBuffer();
 
     try {
-      await fetch('/api/analytics/events', {
+      const res = await fetchWithTimeout('/api/analytics/events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ events: eventsToSend })
+        body: JSON.stringify({ events: eventsToSend }),
+        timeoutMs: 5000
       });
-    } catch (e) {
-      // Re-queue events if network failed
-      this.buffer = [...eventsToSend.slice(-50), ...this.buffer];
+      if (!res.ok) {
+        this.buffer = [...eventsToSend.slice(-50), ...this.buffer].slice(-100);
+        this.saveBuffer();
+      }
+    } catch {
+      // Re-queue events silently if offline or timeout occurred
+      this.buffer = [...eventsToSend.slice(-50), ...this.buffer].slice(-100);
       this.saveBuffer();
     }
   }

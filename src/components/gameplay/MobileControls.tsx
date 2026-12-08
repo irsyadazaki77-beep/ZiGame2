@@ -31,7 +31,7 @@ export const MobileControlButton: React.FC<MobileControlButtonProps> = ({
 
   const variantStyles = variant === 'action'
     ? 'bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white border border-indigo-500/20 shadow-lg shadow-indigo-600/10'
-    : 'bg-zinc-900/90 hover:bg-zinc-850 active:scale-95 text-zinc-200 border border-white/[0.06] backdrop-blur-md shadow-lg shadow-black/20';
+    : 'bg-zinc-900/95 hover:bg-zinc-850 active:scale-95 text-zinc-200 border border-white/[0.08] shadow-lg shadow-black/20';
 
   return (
     <button
@@ -71,7 +71,7 @@ export const MobileDpad: React.FC<MobileDpadProps> = ({ onDirection, className =
         onRelease={() => onDirection('left', false)} 
         label="LEFT"
       />
-      <div className="flex items-center justify-center bg-zinc-950/60 rounded-xl border border-white/[0.04] backdrop-blur-sm">
+      <div className="flex items-center justify-center bg-zinc-950/90 rounded-xl border border-white/[0.06]">
         <CircleDot size={12} className="text-zinc-600" />
       </div>
       <MobileControlButton 

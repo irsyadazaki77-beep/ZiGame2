@@ -84,6 +84,7 @@ export default function PlinkoNeoGame({
     };
     setBallsLeft(12);
     setLastMulti(null);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -243,7 +244,17 @@ export default function PlinkoNeoGame({
       activeBallsRef.current.push(b);
     };
 
+    // Register AA Overdrive Ultimate: Golden Multiball Frenzy (3 free bonus golden spheres)
+    stage.setOverdriveHandler(() => {
+      for (let m = 0; m < 3; m++) {
+        spawnBallFnRef.current();
+      }
+      stage.debris.spawn(0, 0.8, -4.5, 16, 0xfacc15, 7.5);
+      stage.spawnFloatingText('GOLDEN MULTIBALL x3!', 0, 2.0, -3.5, '#fde047', { scale: 1.35 });
+    });
+
     stage.startLoop((dt) => {
+      if (dt <= 0) return;
       for (const p of pegs) {
         if (p.scale > 1.005) {
           p.scale = dampValue(p.scale, 1.0, 14, dt);
@@ -281,8 +292,9 @@ export default function PlinkoNeoGame({
             b.vz = Math.max(1.2, Math.abs(b.vz) * 0.55);
             p.scale = 1.48;
             p.mesh.scale.set(1.48, 1.15, 1.48);
+            stage.registerStyleAction(16, 3, 'PEG CASCADE');
             stage.particles.burst(p.x, 0.45, p.z, 7, 0xfacc15, 4.5);
-            audioController.playReflect();
+            audioController.playSpatialSfx('bounce', p.x / 4.5, 1.0 + Math.random() * 0.28);
           }
         }
 
@@ -295,10 +307,30 @@ export default function PlinkoNeoGame({
           const slotIdx = Math.max(0, Math.min(4, Math.round(b.x / 1.65 + 2)));
           const mult = MULTIPLIERS[slotIdx];
           setLastMulti(mult);
-          const pts = 25 * mult;
+          const styleSnap = stage.registerStyleAction(
+            mult >= 10 ? 240 : mult >= 5 ? 115 : 55,
+            mult >= 10 ? 32 : mult >= 5 ? 16 : 9,
+            mult >= 10 ? '10X JACKPOT!' : `${mult}X POCKET`
+          );
+          const pts = Math.round(25 * mult * styleSnap.multiplier);
           addScore(pts);
           stage.particles.burst(b.x, 0.5, 5.2, 26, pocketColors[slotIdx], 7.8);
-          stage.triggerShockwave(b.x, 0.08, 5.2, pocketColors[slotIdx], mult >= 10 ? 3.8 : 2.4, 0.42);
+          if (mult >= 10) {
+            stage.triggerFinisherSlowMo(b.x, 0.55, 5.2, 0xf59e0b);
+            audioController.playSpatialSfx('powerup', b.x / 4.5, 1.25);
+          } else {
+            stage.triggerImpactJuice({
+              x: b.x,
+              y: 0.4,
+              z: 5.2,
+              colorHex: pocketColors[slotIdx],
+              trauma: 0.22,
+              chromatic: 0.35,
+              shockwaveRadius: 2.6,
+              debrisCount: 10,
+            });
+            audioController.playSpatialSfx('score', b.x / 4.5, 1.05);
+          }
           stage.spawnFloatingText(
             `x${mult} +${pts}`,
             b.x,
@@ -307,13 +339,6 @@ export default function PlinkoNeoGame({
             pocketColors[slotIdx],
             { scale: mult >= 10 ? 1.35 : 1.05 }
           );
-          stage.triggerTrauma(mult >= 10 ? 0.45 : 0.2);
-          if (mult >= 10) {
-            stage.kickFov(4);
-            audioController.playWin();
-          } else {
-            audioController.playScore();
-          }
 
           if (plinkoRef.current.ballsRemaining === 0 && activeBallsRef.current.length === 0) {
             audioController.playGameOver();

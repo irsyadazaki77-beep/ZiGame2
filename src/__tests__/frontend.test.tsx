@@ -53,13 +53,13 @@ describe('Frontend Utilities & Configuration Tests', () => {
     });
   });
 
-  describe('Canonical Game Registry & 40 Games Integrity', () => {
-    it('should have exactly 40 canonical games declared', () => {
-      expect(CANONICAL_GAME_IDS.length).toBe(40);
-      expect(INITIAL_GAMES.length).toBe(40);
+  describe('Canonical Game Registry & 41 Games Integrity', () => {
+    it('should have exactly 41 canonical games declared', () => {
+      expect(CANONICAL_GAME_IDS.length).toBe(41);
+      expect(INITIAL_GAMES.length).toBe(41);
     });
 
-    it('should validate all 40 games for canonical ID, registry, component, layout, and balance', () => {
+    it('should validate all 41 games for canonical ID, registry, component, layout, and balance', () => {
       for (const id of CANONICAL_GAME_IDS) {
         expect(isValidGameId(id)).toBe(true);
         expect(toCanonicalGameId(id)).toBe(id);

@@ -491,6 +491,10 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
     let magnetTimer = 0;
     let comboMultiplierVal = 1;
     let comboDecayTimer = 0;
+    let carRoll = 0;
+    let carPitch = 0;
+    let wasBoosting = false;
+    let wallScrapeCooldown = 0;
 
     const triggerToast = (msg: string, ms = 1600) => {
       setToastMessage(msg);
@@ -517,6 +521,11 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
       magnetTimer = 0;
       comboMultiplierVal = 1;
       comboDecayTimer = 0;
+      carRoll = 0;
+      carPitch = 0;
+      wasBoosting = false;
+      wallScrapeCooldown = 0;
+      audioController.syncIntensityFromGameplay(0, false);
 
       powerUps.forEach((p) => {
         p.active = true;
@@ -610,9 +619,20 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           flameR.visible = true;
           flameL.scale.setScalar(0.8 + Math.sin(elapsedTotal * 35) * 0.25);
           flameR.scale.setScalar(0.8 + Math.sin(elapsedTotal * 35) * 0.25);
+          if (!wasBoosting) {
+            wasBoosting = true;
+            stage.triggerChromaticPulse(0.45);
+            stage.cameraRig.kickFov(4);
+            audioController.playSpatialSfx('powerup', Math.max(-0.8, Math.min(0.8, lateralOffset / TRACK_HALF_WIDTH)), 1.25);
+            audioController.syncIntensityFromGameplay(comboMultiplierVal, true);
+          }
         } else {
           flameL.visible = false;
           flameR.visible = false;
+          if (wasBoosting) {
+            wasBoosting = false;
+            audioController.syncIntensityFromGameplay(comboMultiplierVal, currentLap >= TOTAL_LAPS);
+          }
         }
 
         if (k.up) {
@@ -636,12 +656,18 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           lateralOffset += steerInput * (speed / 18) * 3.8 * dt;
         }
 
+        if (wallScrapeCooldown > 0) wallScrapeCooldown -= dt;
         const maxLat = TRACK_HALF_WIDTH - 0.55;
         if (Math.abs(lateralOffset) > maxLat) {
           lateralOffset = Math.sign(lateralOffset) * maxLat;
           speed *= 0.88;
           screenShake.trigger('subtle');
           stage.cameraRig.addTrauma(0.22);
+          stage.triggerChromaticPulse(0.28);
+          if (wallScrapeCooldown <= 0) {
+            wallScrapeCooldown = 0.28;
+            audioController.playSpatialSfx('hit', Math.sign(lateralOffset) * 0.85, 0.78);
+          }
         }
 
         const prevU = uPos;
@@ -676,17 +702,29 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
             if (latDist < 1.2 || magnetActive) {
               p.active = false;
               p.mesh.visible = false;
-              audioController.playPowerup();
+              const pan = Math.max(-0.9, Math.min(0.9, p.lateralOffset / TRACK_HALF_WIDTH));
+              audioController.playSpatialSfx('powerup', pan, 1.08);
               screenShake.trigger('medium');
               stage.particles.burst(p.mesh.position.x, p.mesh.position.y + 0.3, p.mesh.position.z, isSoftwareGl ? 8 : 20, 0x38bdf8, 6, 1.0, 8);
+              stage.triggerImpactJuice({
+                x: p.mesh.position.x,
+                y: p.mesh.position.y + 0.2,
+                z: p.mesh.position.z,
+                colorHex: p.type === 'nitro' ? 0x38bdf8 : p.type === 'shield' ? 0x10b981 : 0xf59e0b,
+                hitStopSec: p.type === 'eraser' ? 0.045 : 0.025,
+                trauma: 0.28,
+                chromatic: p.type === 'nitro' ? 0.55 : 0.35,
+                fovKick: p.type === 'nitro' ? 7 : 3,
+                shockwaveRadius: p.type === 'eraser' ? 5.5 : 2.6
+              });
 
               comboMultiplierVal = Math.min(8, comboMultiplierVal * 2);
               comboDecayTimer = 5.0;
               setComboMultiplier(comboMultiplierVal);
+              audioController.syncIntensityFromGameplay(comboMultiplierVal, isBoosting || currentLap >= TOTAL_LAPS);
 
               if (p.type === 'nitro') {
                 boostEnergy = 100;
-                stage.cameraRig.kickFov(6);
                 triggerToast('NITRO REFILLED! +100% BOOST', 1800);
               } else if (p.type === 'shield') {
                 shieldActive = true;
@@ -715,24 +753,46 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           const latDist = Math.abs(lateralOffset - h.lateralOffset);
 
           if (uDist < 0.015 && latDist < 1.0) {
+            const pan = Math.max(-0.9, Math.min(0.9, h.lateralOffset / TRACK_HALF_WIDTH));
             if (shieldActive) {
               shieldActive = false;
               shieldBubble.visible = false;
               setHasShield(false);
               h.active = false;
               h.mesh.visible = false;
-              audioController.playExplosion();
+              audioController.playSpatialSfx('explosion', pan, 1.0);
               screenShake.trigger('medium');
-              stage.cameraRig.addTrauma(0.42);
+              stage.triggerImpactJuice({
+                x: playerCar.position.x,
+                y: playerCar.position.y + 0.3,
+                z: playerCar.position.z,
+                colorHex: 0x38bdf8,
+                hitStopSec: 0.04,
+                trauma: 0.45,
+                chromatic: 0.55,
+                fovKick: 3,
+                shockwaveRadius: 4.0
+              });
               triggerToast('SHIELD ABSORBED IMPACT!', 1500);
             } else {
-              audioController.playHit();
+              audioController.playSpatialSfx('hit', pan, 0.85);
               screenShake.trigger('heavy');
-              stage.cameraRig.addTrauma(0.62);
               stage.particles.burst(playerCar.position.x, playerCar.position.y + 0.4, playerCar.position.z, isSoftwareGl ? 8 : 22, 0xf43f5e, 6, 1.1, 10);
+              stage.triggerImpactJuice({
+                x: playerCar.position.x,
+                y: playerCar.position.y + 0.3,
+                z: playerCar.position.z,
+                colorHex: 0xf43f5e,
+                hitStopSec: 0.05,
+                trauma: 0.68,
+                chromatic: 0.85,
+                fovKick: -5,
+                shockwaveRadius: 4.2
+              });
               speed *= 0.35;
               comboMultiplierVal = 1;
               setComboMultiplier(1);
+              audioController.syncIntensityFromGameplay(0, false);
               h.active = false;
               h.mesh.visible = false;
               triggerToast('SPIN OUT! HAZARD HIT', 1500);
@@ -763,7 +823,18 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           passedHalfway = false;
           audioController.playLevelUp();
           screenShake.trigger('medium');
-          stage.cameraRig.kickFov(5);
+          stage.triggerImpactJuice({
+            x: playerCar.position.x,
+            y: playerCar.position.y + 0.4,
+            z: playerCar.position.z,
+            colorHex: 0xfacc15,
+            hitStopSec: 0.04,
+            trauma: 0.34,
+            chromatic: 0.52,
+            fovKick: 6,
+            shockwaveRadius: 4.5
+          });
+          audioController.syncIntensityFromGameplay(comboMultiplierVal + 2, currentLap + 1 >= TOTAL_LAPS);
 
           const completedLapMs = lapElapsed;
           const lapBonus = Math.max(400, Math.round(2200 - completedLapMs / 25)) * comboMultiplierVal;
@@ -816,7 +887,13 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
 
         playerCar.position.copy(_pt).addScaledVector(_right, lateralOffset);
         const headingYaw = Math.atan2(_tangent.x, _tangent.z);
+        const speedNorm = Math.min(1, Math.abs(speed) / 18);
+        carRoll = THREE.MathUtils.damp(carRoll, -steerInput * speedNorm * 0.15, 10, dt);
+        carPitch = THREE.MathUtils.damp(carPitch, isBoosting ? -0.055 : k.down ? 0.05 : 0, 8, dt);
+        playerCar.rotation.order = 'YXZ';
         playerCar.rotation.y = headingYaw - steerInput * 0.22;
+        playerCar.rotation.z = carRoll;
+        playerCar.rotation.x = carPitch;
 
         wheels.forEach((w) => {
           w.rotation.x += speed * dt * 2.2;

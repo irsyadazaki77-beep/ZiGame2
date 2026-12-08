@@ -177,6 +177,17 @@ export const SERVER_SHOP_CATALOG: Record<string, AuthoritativeCatalogItem> = {
     active: true,
     purchasable: true,
     stackable: false
+  },
+  'cyber_pass_s3_premium': {
+    id: 'cyber_pass_s3_premium',
+    name: 'Cyber Pass Season 3: Neon Ascension',
+    type: 'consumable',
+    value: 'season_3_neon_ascension',
+    cost: 450,
+    description: 'Membuka seluruh jalur hadiah premium 50 Tier + Prestige Overclock Season 3.',
+    active: true,
+    purchasable: true,
+    stackable: false
   }
 };
 

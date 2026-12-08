@@ -3,7 +3,13 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { audioController, useGameEngine } from '../../sdk';
 import { inputManager } from '../../services/inputService';
-import { ThreeStageController, createWetAsphaltMaps, type CameraPreset3D, type QualityLevel3D } from '../../utils/threeStage';
+import {
+  ThreeStageController,
+  createWetAsphaltMaps,
+  MotionRibbonPool3D,
+  type CameraPreset3D,
+  type QualityLevel3D
+} from '../../utils/threeStage';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -561,6 +567,20 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
     const { group: playerCar, wheels, flameLeft, flameRight } = buildPlayerCar(isSoftwareGl);
     scene.add(playerCar);
 
+    // AA Dual Wingtip Slipstream Ribbons
+    const ribbonL = new MotionRibbonPool3D(scene, {
+      segments: isSoftwareGl ? 8 : 16,
+      radius: 0.14,
+      decayRate: 4.8,
+      color: 0x00f0ff,
+    });
+    const ribbonR = new MotionRibbonPool3D(scene, {
+      segments: isSoftwareGl ? 8 : 16,
+      radius: 0.14,
+      decayRate: 4.8,
+      color: 0xff007f,
+    });
+
     // Instanced Drift Sparks & Boost Trail Pool
     const trailCap = isSoftwareGl ? 40 : 120;
     const trailGeo = new THREE.BoxGeometry(0.14, 0.08, 0.65);
@@ -676,10 +696,33 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
     let toastTimeout: ReturnType<typeof setTimeout> | undefined;
     let hudSyncTimer = 0;
     let trailAcc = 0;
+    let driftStyleAcc = 0;
+    let ribbonAcc = 0;
     let lastSpeedShown = 160;
     let lastNitroShown = 45;
 
+    // Register AA Overdrive Ultimate: Hyper EMP Nitro Blast + Shield Restore
+    stage.setOverdriveHandler(() => {
+      const p = playerStateRef.current;
+      p.nitro = 100;
+      p.shields = Math.min(4, p.shields + 1);
+      p.invulnerableTimer = Math.max(p.invulnerableTimer, 2.5);
+      setNitro(100);
+      setShields(p.shields);
+      trafficCars.forEach((tc) => {
+        if (tc.z > -90 && tc.z < 12) {
+          stage.debris.spawn(tc.x, 0.8, tc.z, 10, tc.color, 9.5);
+          tc.z = -220 - Math.random() * 60;
+        }
+      });
+      const bonus = 350 * p.combo;
+      scoreRef.current += bonus;
+      updateScoreRef.current(scoreRef.current);
+      setNearMissToast({ id: Date.now(), text: `HYPER EMP OVERDRIVE! +${bonus}`, multiplier: p.combo });
+    });
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       const delta = Math.min(dt, 0.05);
       const pState = playerStateRef.current;
       const inputs = inputStateRef.current;
@@ -730,6 +773,13 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
 
         if (wantsDrift && Math.abs(pState.vx) > 1.5) {
           pState.nitro = Math.min(100, pState.nitro + 18 * delta);
+          driftStyleAcc += delta;
+          if (driftStyleAcc >= 0.48) {
+            driftStyleAcc = 0;
+            stage.registerStyleAction(48, 8, 'NEON DRIFT');
+          }
+        } else {
+          driftStyleAcc = 0;
         }
 
         const wantsBoost = inputs.boost && pState.nitro > 2;
@@ -786,12 +836,24 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
           if (dz < 2.0 && dx < 1.5) {
             p.active = false;
             p.mesh.visible = false;
-            audioController.playPowerup();
+            audioController.playSpatialSfx('powerup', pState.x / 8, 1.15);
             screenShake.trigger('medium');
-            stage.cameraRig.addTrauma(0.32);
+            stage.registerStyleAction(125, 22, p.type === 'emp' ? 'EMP BLAST' : p.type === 'shield' ? 'SHIELD UP' : '2X HYPER');
+            stage.triggerImpactJuice({
+              x: pState.x,
+              y: 0.7,
+              z: 0,
+              colorHex: p.type === 'shield' ? 0x10b981 : p.type === 'double' ? 0xf59e0b : 0x38bdf8,
+              trauma: 0.35,
+              chromatic: 0.45,
+              fovKick: 5,
+              shockwaveRadius: 5.5,
+              debrisCount: 10,
+            });
 
             if (p.type === 'emp') {
               trafficCars.forEach((tc) => {
+                if (tc.z > -80) stage.debris.spawn(tc.x, 0.7, tc.z, 6, tc.color, 8);
                 tc.z = -220;
               });
               stage.particles.burst(pState.x, 0.8, -1, isSoftwareGl ? 10 : 28, 0x38bdf8, 9, 1.3, 6);
@@ -804,7 +866,6 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
               pState.combo = Math.min(16, pState.combo * 2);
               pState.comboTimer = 6.0;
               setCombo(pState.combo);
-              stage.cameraRig.kickFov(6);
               setNearMissToast({ id: Date.now(), text: 'DOUBLE MULTIPLIER ACTIVATED!', multiplier: pState.combo });
             }
             if (toastTimeout) clearTimeout(toastTimeout);
@@ -833,14 +894,24 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
             pState.nitro = Math.min(100, pState.nitro + 22);
             pState.combo = Math.min(16, pState.combo + 1);
             pState.comboTimer = 4.0;
-            const bonusPoints = 250 * pState.combo;
+            const styleSnap = stage.registerStyleAction(145, 18, 'APEX NEAR MISS!');
+            const bonusPoints = Math.round(250 * pState.combo * styleSnap.multiplier);
             const nextScore = scoreRef.current + bonusPoints;
             scoreRef.current = nextScore;
             updateScoreRef.current(nextScore);
-            audioController.playNearMiss();
+            audioController.playSpatialSfx('combo', pState.x / 8, 1.12);
             haptics.trigger('light');
             screenShake.trigger('medium');
-            stage.cameraRig.kickFov(3.5);
+            stage.triggerImpactJuice({
+              x: pState.x,
+              y: 0.5,
+              z: 0,
+              colorHex: 0xfacc15,
+              fovKick: 4,
+              chromatic: 0.38,
+              shockwaveRadius: 3.4,
+              debrisCount: 6,
+            });
             stage.spawnFloatingText(
               `NEAR MISS +${bonusPoints}!`,
               pState.x,
@@ -861,10 +932,20 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
           }
 
           if (pState.invulnerableTimer <= 0 && dz < 2.5 && dx < 1.45) {
-            audioController.playExplosion();
+            audioController.playSpatialSfx('explosion', pState.x / 8, 0.92);
             haptics.trigger('heavy');
             screenShake.trigger('heavy');
-            stage.cameraRig.addTrauma(0.75);
+            stage.triggerImpactJuice({
+              x: pState.x,
+              y: 0.65,
+              z: 0,
+              colorHex: 0xf97316,
+              hitStopSec: 0.055,
+              trauma: 0.78,
+              chromatic: 0.95,
+              shockwaveRadius: 6.2,
+              debrisCount: 18,
+            });
             stage.particles.burst(pState.x, 0.7, 0, isSoftwareGl ? 10 : 30, 0xf97316, 8, 1.3, 12);
             pState.shields -= 1;
             pState.invulnerableTimer = 1.4;
@@ -882,6 +963,7 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
                 scoreRef.current += pending;
                 updateScoreRef.current(scoreRef.current);
               }
+              stage.triggerFinisherSlowMo(pState.x, 0.8, 0, 0xf43f5e);
               audioController.playGameOver();
               triggerGameOverRef.current(scoreRef.current);
             }
@@ -908,6 +990,18 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
             emitWheelTrail(pState.x, pState.driftAngle, wantsBoost, wantsDrift);
           }
         }
+
+        ribbonAcc += delta;
+        if (ribbonAcc >= 0.025) {
+          ribbonAcc = 0;
+          const ribColor = wantsBoost ? 0x22d3ee : wantsDrift ? 0xf43f5e : 0x38bdf8;
+          ribbonL.setColor(ribColor);
+          ribbonR.setColor(ribColor);
+          ribbonL.pushPoint(pState.x - 0.85, 0.78, 1.75);
+          ribbonR.pushPoint(pState.x + 0.85, 0.78, 1.75);
+        }
+        ribbonL.update(delta);
+        ribbonR.update(delta);
 
         hudSyncTimer += delta;
         if (hudSyncTimer >= 0.1) {
@@ -1027,6 +1121,7 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
     setShields(3);
     setNitro(45);
     setCombo(1);
+    stageRef.current?.resetStyleRank();
     startWithCountdown(() => {
       audioController.playClick();
     });

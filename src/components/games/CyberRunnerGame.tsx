@@ -11,7 +11,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  buildCyberActionHero3D
+  buildCyberActionHero3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { Zap, Shield, Flame } from 'lucide-react';
 
@@ -160,6 +161,7 @@ export default function CyberRunnerGame({
     lastSpeedKmhRef.current = 120;
     setSpeedKmh(120);
     setHasShield(false);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -275,6 +277,14 @@ export default function CyberRunnerGame({
     hero.group.position.set(0, 0, 2.5);
     stage.scene.add(hero.group);
 
+    // AA Slipstream Motion Ribbon Trail
+    const slipstreamRibbon = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 10 : 20,
+      radius: 0.24,
+      decayRate: 4.2,
+      color: 0xf97316,
+    });
+
     const createObstaclePool = (type: RunnerObstacle3D['type'], prewarm: number) =>
       new ObjectPool<RunnerObstacle3D>(
         () => {
@@ -298,7 +308,32 @@ export default function CyberRunnerGame({
     obstaclePoolsRef.current = obstaclePools;
     const obstacleTypes: RunnerObstacle3D['type'][] = ['hurdle', 'drone', 'coin', 'boost'];
 
+    // Register AA Overdrive Ultimate: Hyper-Phase Shield + Arena Obstacle Shatter
+    stage.setOverdriveHandler(() => {
+      const r = runnerRef.current;
+      r.shield = true;
+      setHasShield(true);
+      let cleared = 0;
+      for (const t of ['hurdle', 'drone'] as const) {
+        const pool = obstaclePools[t];
+        const items = pool.getActiveItems();
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          if (item.z > -22 && item.z < 5) {
+            stage.debris.spawn(item.lane * LANE_WIDTH, 0.9, item.z, 8, 0x22d3ee, 8.5);
+            pool.release(i);
+            cleared++;
+          }
+        }
+      }
+      addScore(150 + cleared * 25);
+      stage.spawnFloatingText(`HYPER PHASE +${150 + cleared * 25}!`, r.x, r.y + 2.1, 2.5, '#fde047', { scale: 1.35 });
+    });
+
+    let ribbonAcc = 0;
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       if (gameStateRef.current !== 'playing') return;
 
       const r = runnerRef.current;
@@ -351,6 +386,15 @@ export default function CyberRunnerGame({
 
       stage.setFollowTarget(r.x, r.y * 0.3, 0, 0.45);
 
+      // Emit glowing slipstream ribbon behind hero
+      ribbonAcc += dt;
+      if (ribbonAcc >= 0.025) {
+        ribbonAcc = 0;
+        slipstreamRibbon.setColor(r.shield ? 0x22d3ee : 0xf97316);
+        slipstreamRibbon.pushPoint(r.x, r.y + (r.isSliding ? 0.35 : 0.85), 2.85);
+      }
+      slipstreamRibbon.update(dt);
+
       // Spawn obstacles & coins
       r.spawnTimer -= dt;
       if (r.spawnTimer <= 0) {
@@ -384,21 +428,34 @@ export default function CyberRunnerGame({
           if (Math.abs(o.z - 2.5) < 0.72 && Math.abs(o.lane * LANE_WIDTH - r.x) < 0.85) {
             if (o.type === 'coin') {
               pool.release(i);
-              addScore(25);
-              audioController.playScore();
+              const snap = stage.registerStyleAction(45, 9, 'CYBER COIN');
+              const pts = Math.round(25 * snap.multiplier);
+              addScore(pts);
+              audioController.playSpatialSfx('score', r.x / 4, 1.05);
               stage.particles.burst(r.x, r.y + 0.9, 2.5, 16, 0xfacc15, 6);
-              stage.spawnFloatingText('+25', r.x, r.y + 1.5, 2.5, '#facc15', { scale: 1.05 });
+              stage.spawnFloatingText(`+${pts}`, r.x, r.y + 1.5, 2.5, '#facc15', { scale: 1.05 });
               continue;
             }
             if (o.type === 'boost') {
               pool.release(i);
               r.shield = true;
               setHasShield(true);
-              addScore(40);
-              audioController.playPowerup();
+              const snap = stage.registerStyleAction(110, 22, 'SHIELD BOOST');
+              const pts = Math.round(40 * snap.multiplier);
+              addScore(pts);
+              audioController.playSpatialSfx('powerup', r.x / 4, 1.15);
               stage.particles.burst(r.x, r.y + 0.9, 2.5, 22, 0x22d3ee, 8);
-              stage.spawnFloatingText('SHIELD +40!', r.x, r.y + 1.6, 2.5, '#22d3ee', { scale: 1.25 });
-              stage.kickFov(6);
+              stage.triggerImpactJuice({
+                x: r.x,
+                y: r.y + 0.5,
+                z: 2.5,
+                colorHex: 0x22d3ee,
+                fovKick: 6,
+                chromatic: 0.35,
+                shockwaveRadius: 4.2,
+                debrisCount: 8,
+              });
+              stage.spawnFloatingText(`SHIELD +${pts}!`, r.x, r.y + 1.6, 2.5, '#22d3ee', { scale: 1.25 });
               continue;
             }
 
@@ -411,20 +468,48 @@ export default function CyberRunnerGame({
               if (r.shield) {
                 r.shield = false;
                 setHasShield(false);
+                stage.registerStyleAction(85, 14, 'SHIELD SMASH!');
                 stage.particles.burst(r.x, r.y + 0.8, 2.5, 28, 0x22d3ee, 9);
-                stage.spawnFloatingText('SHIELD SAVED!', r.x, r.y + 1.6, 2.5, '#38bdf8', { scale: 1.2 });
-                stage.triggerTrauma(0.45);
-                audioController.playShield();
+                stage.triggerImpactJuice({
+                  x: r.x,
+                  y: r.y + 0.6,
+                  z: 2.5,
+                  colorHex: 0x22d3ee,
+                  hitStopSec: 0.05,
+                  trauma: 0.55,
+                  chromatic: 0.75,
+                  shockwaveRadius: 5.5,
+                  debrisCount: 16,
+                });
+                stage.spawnFloatingText('SHIELD SMASH!', r.x, r.y + 1.6, 2.5, '#38bdf8', { scale: 1.25 });
+                audioController.playSpatialSfx('explosion', r.x / 4, 1.1);
               } else {
-                stage.particles.burst(r.x, r.y + 0.8, 2.5, 38, 0xef4444, 11);
+                stage.triggerFinisherSlowMo(r.x, r.y + 0.8, 2.5, 0xef4444);
                 stage.spawnFloatingText('CRASH!', r.x, r.y + 1.6, 2.5, '#ef4444', { scale: 1.35 });
-                stage.triggerTrauma(0.75);
+                audioController.playSpatialSfx('explosion', r.x / 4, 0.85);
                 audioController.playGameOver();
                 triggerGameOver(scoreRef.current);
                 return;
               }
               continue;
             }
+          }
+
+          // Stylish stunt bonus when cleanly vaulting hurdle or sliding under drone
+          if (
+            !o.passed &&
+            o.z > 3.1 &&
+            (o.type === 'hurdle' || o.type === 'drone') &&
+            Math.abs(o.lane * LANE_WIDTH - r.x) < 1.15
+          ) {
+            o.passed = true;
+            const stuntLabel = o.type === 'hurdle' ? 'AIR VAULT!' : 'CYBER SLIDE!';
+            const snap = stage.registerStyleAction(85, 14, stuntLabel);
+            const bonus = Math.round(30 * snap.multiplier);
+            addScore(bonus);
+            audioController.playSpatialSfx('combo', r.x / 4, 1.15);
+            stage.kickFov(3);
+            stage.spawnFloatingText(`${stuntLabel} +${bonus}`, r.x, r.y + 1.65, 2.5, '#38bdf8', { scale: 1.1 });
           }
 
           if (o.z > 8) {

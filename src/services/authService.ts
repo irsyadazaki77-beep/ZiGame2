@@ -1,4 +1,4 @@
-import { isFirebaseReady, auth, provider, signInWithPopup, fbSignOut, onAuthStateChanged, db, doc, getDoc, setDoc } from './firebase';
+import { isFirebaseReady, auth, provider, signInWithPopup, fbSignOut, onAuthStateChanged, db, doc, getDoc, setDoc, handleFirestoreError, OperationType } from './firebase';
 import { PlayerProfile, GameStats, Achievement, DailyMission, RecentlyPlayedEntry } from '../types';
 import { storageService } from './storageService';
 import { logger } from '../utils/logger';
@@ -400,6 +400,9 @@ class AuthService {
       }
       return null;
     } catch (e: any) {
+      try {
+        handleFirestoreError(e, OperationType.GET, `users/${uid}`);
+      } catch {}
       logger.warn('Firestore fetch error:', { error: e });
       return null;
     }
@@ -409,12 +412,29 @@ class AuthService {
     if (!isFirebaseReady() || !db) return false;
     try {
       const userRef = doc(db, 'users', uid);
+      const sanitizedProfile = {
+        ...(data.profile || {}),
+        name: String(data?.profile?.name || 'PLAYER').slice(0, 64)
+      };
+      delete (sanitizedProfile as any).isAdmin;
+      delete (sanitizedProfile as any).isBanned;
+      delete (sanitizedProfile as any).role;
+      delete (sanitizedProfile as any).verifiedBalance;
+
       await setDoc(userRef, {
-        ...data,
+        userId: uid,
+        schemaVersion: storageService.getSchemaVersion(),
+        profile: sanitizedProfile,
+        ...(Array.isArray(data.games) ? { games: data.games.slice(0, 100) } : {}),
+        ...(Array.isArray(data.achievements) ? { achievements: data.achievements.slice(0, 300) } : {}),
+        ...(Array.isArray(data.recentlyPlayed) ? { recentlyPlayed: data.recentlyPlayed.slice(0, 20) } : {}),
         lastSyncedAt: Date.now()
       }, { merge: true });
       return true;
     } catch (e: any) {
+      try {
+        handleFirestoreError(e, OperationType.WRITE, `users/${uid}`);
+      } catch {}
       logger.warn('Firestore save error:', { error: e });
       return false;
     }

@@ -205,7 +205,19 @@ export async function executeClaimReward(
     throw ApiError.badRequest('ID klaim reward (claimId) wajib diisi.', 'INVALID_REWARD_CLAIM');
   }
 
-  const validTypes: RewardClaimType[] = ['achievement', 'daily_mission', 'challenge', 'quest_tier', 'starter_pack', 'level_up'];
+  const validTypes: RewardClaimType[] = [
+    'achievement',
+    'daily_mission',
+    'challenge',
+    'quest_tier',
+    'starter_pack',
+    'level_up',
+    'battle_pass',
+    'boss_raid',
+    'guild_challenge',
+    'tournament',
+    'prestige'
+  ];
   if (!validTypes.includes(claimType)) {
     throw ApiError.badRequest('Jenis reward claim tidak valid.', 'INVALID_CLAIM_SOURCE');
   }
@@ -245,6 +257,45 @@ export async function executeClaimReward(
 
   if (claimType === 'starter_pack') {
     verified = true;
+  } else if (claimType === 'battle_pass') {
+    const prog = await getUserProgression(userId);
+    const tierMatch = canonicalClaimId.match(/(\d+)$/);
+    const reqTier = tierMatch ? parseInt(tierMatch[1], 10) : 1;
+    const reqXp = reqTier <= 50 ? reqTier * 120 : 6000 + (reqTier - 50) * 150;
+    const hasScore = await hasAnyHighScore(userId);
+    if (prog.totalXp >= reqXp || (reqTier === 1 && hasScore)) {
+      verified = true;
+    }
+  } else if (claimType === 'boss_raid') {
+    const history = await getUserGameHistory(userId);
+    const bossScore = await getUserHighScore(userId, 'boss-raid');
+    const anyScore = await hasAnyHighScore(userId);
+    if (bossScore > 0 || history.length >= 1 || anyScore) {
+      verified = true;
+    }
+  } else if (claimType === 'guild_challenge') {
+    const history = await getUserGameHistory(userId);
+    const anyScore = await hasAnyHighScore(userId);
+    if (history.length >= 1 || anyScore) {
+      verified = true;
+    }
+  } else if (claimType === 'tournament') {
+    const cumScore = await getUserCumulativeScore(userId);
+    const hasScore = await hasAnyHighScore(userId);
+    if (canonicalClaimId === 'tourn_bronze' && hasScore) {
+      verified = true;
+    } else if (canonicalClaimId === 'tourn_silver' && cumScore >= 300) {
+      verified = true;
+    } else if (canonicalClaimId === 'tourn_gold' && cumScore >= 1000) {
+      verified = true;
+    } else if (canonicalClaimId === 'tourn_apex' && cumScore >= 2500) {
+      verified = true;
+    }
+  } else if (claimType === 'prestige') {
+    const prog = await getUserProgression(userId);
+    if (prog.level >= 25) {
+      verified = true;
+    }
   } else if (claimType === 'achievement') {
     if (claimId in CANONICAL_ACHIEVEMENT_TARGETS) {
       const req = CANONICAL_ACHIEVEMENT_TARGETS[claimId];

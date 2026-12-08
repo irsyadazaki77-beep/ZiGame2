@@ -3,9 +3,10 @@ import { useToast } from '../utils/ToastContext';
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DailyMission, PlayerProfile as ProfileType } from '../types';
-import { Target, Shield, Coins, Sparkles, Check, Gift, Lock, Star, ChevronRight, Zap } from 'lucide-react';
+import { Target, Shield, Coins, Sparkles, Check, Gift, Lock, Star, ChevronRight, Zap, Trophy } from 'lucide-react';
 import { audio } from '../utils/audio';
 import { economyService } from '../services/economyService';
+import { BattlePassTrack } from '../components/rewards/BattlePassTrack';
 
 interface QuestsProps {
   dailyMissions: DailyMission[];
@@ -38,6 +39,7 @@ const PASS_TIERS: PassTier[] = [
 
 export default function Quests({ dailyMissions, profile, onUpdateProfile, totalPlays }: QuestsProps) {
   const xp = profile.xp || 0;
+  const [passMode, setPassMode] = useState<'arcade10' | 'cyber50'>('arcade10');
 
   // Persist claimed rewards
   const [claimedTiers, setClaimedTiers] = useState<number[]>(() => {
@@ -171,19 +173,55 @@ export default function Quests({ dailyMissions, profile, onUpdateProfile, totalP
         <div className="absolute inset-0 bg-gradient-to-r from-[#0f131c] via-[#0f131c]/90 to-transparent z-10"></div>
         <div className="absolute inset-0 z-0 bg-gradient-to-r from-emerald-900/10 to-indigo-900/10" style={{ backgroundImage: 'radial-gradient(circle at 100% 0%, rgba(16, 185, 129, 0.15), transparent 50%), radial-gradient(circle at 0% 100%, rgba(99, 102, 241, 0.1), transparent 50%)' }} />
 
-        <div className="relative z-20 max-w-xl space-y-2">
-          <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-mono font-bold px-3 py-1 rounded-md w-fit uppercase tracking-wider flex items-center gap-2">
-            <Shield size={12} className="text-indigo-400" />
-            TIKET PAS TANTANGAN
+        <div className="relative z-20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="max-w-xl space-y-2">
+            <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-mono font-bold px-3 py-1 rounded-md w-fit uppercase tracking-wider flex items-center gap-2">
+              <Shield size={12} className="text-indigo-400" />
+              TIKET PAS TANTANGAN
+            </div>
+            <h1 className="text-2xl md:text-4xl font-black tracking-wide text-white font-display uppercase">
+              BATTLE PASS <span className="text-indigo-400">& MISI HARIAN</span>
+            </h1>
+            <p className="text-zinc-400 text-xs md:text-sm leading-relaxed max-w-md font-sans">
+              Selesaikan misi harian untuk mengumpulkan XP, naikkan level pass, dan klaim bonus koin serta avatar eksklusif.
+            </p>
           </div>
-          <h1 className="text-2xl md:text-4xl font-black tracking-wide text-white font-display uppercase">
-            BATTLE PASS <span className="text-indigo-400">& MISI HARIAN</span>
-          </h1>
-          <p className="text-zinc-400 text-xs md:text-sm leading-relaxed max-w-md font-sans">
-            Selesaikan misi harian untuk mengumpulkan XP, naikkan level pass, dan klaim bonus koin serta avatar eksklusif.
-          </p>
+
+          <div className="flex items-center gap-2 bg-zinc-950/90 p-1.5 rounded-2xl border border-white/10 self-start">
+            <button
+              onClick={() => {
+                audio.playClick();
+                setPassMode('arcade10');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase transition cursor-pointer flex items-center gap-1.5 ${
+                passMode === 'arcade10'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Gift size={13} /> Arkade Pass (10 Tier)
+            </button>
+            <button
+              onClick={() => {
+                audio.playClick();
+                setPassMode('cyber50');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase transition cursor-pointer flex items-center gap-1.5 ${
+                passMode === 'cyber50'
+                  ? 'bg-amber-500 text-zinc-950 font-black'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+              data-testid="quests-switch-cyber50"
+            >
+              <Trophy size={13} /> Cyber Pass S2 (50 Tier)
+            </button>
+          </div>
         </div>
       </section>
+
+      {passMode === 'cyber50' && (
+        <BattlePassTrack profile={profile} onUpdateProfile={onUpdateProfile} />
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         {/* Battle Pass Progress Area */}

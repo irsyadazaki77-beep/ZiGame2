@@ -8,17 +8,29 @@
         "schemaVersion": { "type": "number" },
         "revision": { "type": "number" },
         "updatedAt": { "type": "number" },
+        "lastSyncedAt": { "type": "number" },
         "userId": { "type": "string", "maxLength": 128 },
         "deviceId": { "type": "string", "maxLength": 128 },
         "profile": {
           "type": "object",
           "properties": {
-            "name": { "type": "string", "maxLength": 30 },
-            "avatar": { "type": "string", "maxLength": 10 },
-            "colorTheme": { "type": "string", "maxLength": 20 },
+            "name": { "type": "string", "maxLength": 64 },
+            "avatar": { "type": "string", "maxLength": 32 },
+            "colorTheme": { "type": "string", "maxLength": 32 },
             "coins": { "type": "number" },
             "unlockedAvatars": { "type": "array" },
-            "unlockedThemes": { "type": "array" }
+            "unlockedThemes": { "type": "array" },
+            "selectedTitle": { "type": "string", "maxLength": 64 },
+            "selectedBadges": { "type": "array" },
+            "prestigeLevel": { "type": "number" },
+            "selectedBanner": { "type": "string", "maxLength": 64 },
+            "unlockedBanners": { "type": "array" },
+            "rareBadges": { "type": "array" },
+            "guildId": { "type": "string", "maxLength": 64 },
+            "guildContributedXp": { "type": "number" },
+            "battlePassPremium": { "type": "boolean" },
+            "claimedBattlePassIds": { "type": "array" },
+            "bossRaidDamage": { "type": "number" }
           }
         },
         "games": { "type": "array" },
@@ -27,15 +39,36 @@
         "recentlyPlayed": { "type": "array" }
       }
     },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator role records keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "maxLength": 32 },
+        "grantedAt": { "type": "number" }
+      }
+    },
     "UserEconomy": {
       "title": "UserEconomy",
       "description": "Server-authoritative coin balances.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
         "coins": { "type": "number" },
         "totalEarned": { "type": "number" },
         "totalSpent": { "type": "number" },
+        "lastUpdated": { "type": "number" }
+      }
+    },
+    "UserProgression": {
+      "title": "UserProgression",
+      "description": "Server-authoritative XP and player level progression.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "totalXp": { "type": "number" },
+        "level": { "type": "number" },
         "lastUpdated": { "type": "number" }
       }
     },
@@ -44,14 +77,14 @@
       "description": "Global verified game leaderboard scores.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "playerName": { "type": "string" },
-        "playerAvatar": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "maxLength": 64 },
+        "playerAvatar": { "type": "string", "maxLength": 32 },
         "score": { "type": "number" },
-        "submittedAt": { "type": "string" },
-        "gameId": { "type": "string" },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "gameId": { "type": "string", "maxLength": 64 },
         "masteryLevel": { "type": "number" },
-        "tier": { "type": "string" },
+        "tier": { "type": "string", "maxLength": 32 },
         "rating": { "type": "number" }
       }
     },
@@ -60,30 +93,30 @@
       "description": "Server-authoritative competitive ratings and tiers.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
         "globalRating": { "type": "number" },
-        "globalTier": { "type": "string" },
+        "globalTier": { "type": "string", "maxLength": 32 },
         "peakGlobalRating": { "type": "number" },
         "gameRatings": { "type": "object" },
-        "seasonId": { "type": "string" },
+        "seasonId": { "type": "string", "maxLength": 64 },
         "rankedGames": { "type": "number" },
         "lastUpdated": { "type": "number" }
       }
     },
     "RankedSession": {
       "title": "RankedSession",
-      "description": "Short-lived session for verified ranked play.",
+      "description": "Short-lived session for verified ranked and anti-cheat gameplay.",
       "type": "object",
       "properties": {
-        "sessionId": { "type": "string" },
-        "userId": { "type": "string" },
-        "gameId": { "type": "string" },
-        "nonce": { "type": "string" },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "gameId": { "type": "string", "maxLength": 64 },
+        "nonce": { "type": "string", "maxLength": 128 },
         "startTime": { "type": "number" },
         "expiresAt": { "type": "number" },
         "isRanked": { "type": "boolean" },
-        "status": { "type": "string" },
-        "seasonId": { "type": "string" }
+        "status": { "type": "string", "maxLength": 32 },
+        "seasonId": { "type": "string", "maxLength": 64 }
       }
     },
     "Season": {
@@ -91,11 +124,11 @@
       "description": "Competitive season configuration.",
       "type": "object",
       "properties": {
-        "seasonId": { "type": "string" },
-        "name": { "type": "string" },
+        "seasonId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 64 },
         "startAt": { "type": "number" },
         "endAt": { "type": "number" },
-        "status": { "type": "string" }
+        "status": { "type": "string", "maxLength": 32 }
       }
     },
     "UserSecurity": {
@@ -103,15 +136,69 @@
       "description": "Server-authoritative anti-cheat strike counter and account suspension state.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
         "strikeCount": { "type": "number" },
         "isBanned": { "type": "boolean" },
-        "banReason": { "type": "string" },
-        "bannedAt": { "type": "number" },
+        "banReason": { "type": "string", "maxLength": 256 },
+        "bannedAt": { "type": "string", "maxLength": 64 },
         "banExpiresAt": { "type": "number" },
-        "bannedBy": { "type": "string" },
-        "lastViolationAt": { "type": "number" },
-        "lastViolationReason": { "type": "string" }
+        "bannedBy": { "type": "string", "maxLength": 128 },
+        "lastViolationAt": { "type": "string", "maxLength": 64 },
+        "lastViolationReason": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "CloudSave": {
+      "title": "CloudSave",
+      "description": "Versioned cloud save snapshots for offline-to-cloud recovery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "schemaVersion": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "revision": { "type": "number" },
+        "deviceId": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "UserInventoryItem": {
+      "title": "UserInventoryItem",
+      "description": "Purchased or unlocked cosmetic/gameplay items.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128 },
+        "acquiredAt": { "type": "number" }
+      }
+    },
+    "UserClaimedReward": {
+      "title": "UserClaimedReward",
+      "description": "Server-authoritative idempotency records for claimed achievement and quest rewards.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "claimId": { "type": "string", "maxLength": 128 },
+        "claimedAt": { "type": "number" }
+      }
+    },
+    "UserGameHistoryEntry": {
+      "title": "UserGameHistoryEntry",
+      "description": "Server-authoritative match history entries per user.",
+      "type": "object",
+      "properties": {
+        "historyId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "gameId": { "type": "string", "maxLength": 64 },
+        "score": { "type": "number" },
+        "timestamp": { "type": "number" }
+      }
+    },
+    "EconomyTransaction": {
+      "title": "EconomyTransaction",
+      "description": "Server-authoritative ledger of coin and XP mutations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 256 },
+        "timestamp": { "type": "number" }
       }
     },
     "SecurityEvent": {
@@ -119,17 +206,39 @@
       "description": "Server-authoritative security audit log for bans, HMAC signature tampering, and payload violations.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "eventType": { "type": "string" },
-        "severity": { "type": "string" },
-        "reason": { "type": "string" },
-        "endpoint": { "type": "string" },
-        "timestamp": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "severity": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 512 },
+        "endpoint": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "RateLimitRecord": {
+      "title": "RateLimitRecord",
+      "description": "Server-side distributed rate-limit sliding window counters.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "number" },
+        "resetTime": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      }
+    },
+    "ProcessedAction": {
+      "title": "ProcessedAction",
+      "description": "Server-side idempotency records for transactional endpoints.",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "number" }
       }
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-managed administrator role records."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Stores user profile and sync state."
@@ -138,17 +247,53 @@
       "schema": { "$ref": "#/entities/UserEconomy" },
       "description": "Server-authoritative user balances."
     },
+    "/userProgression/{userId}": {
+      "schema": { "$ref": "#/entities/UserProgression" },
+      "description": "Server-authoritative user XP and levels."
+    },
+    "/userInventory/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/UserInventoryItem" },
+      "description": "User unlocked inventory items."
+    },
+    "/spinCooldowns/{userId}": {
+      "schema": { "$ref": "#/entities/UserEconomy" },
+      "description": "Daily spin cooldown timestamps."
+    },
+    "/economyTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/EconomyTransaction" },
+      "description": "Server-authoritative economy ledger."
+    },
+    "/userClaimedRewards/{claimId}": {
+      "schema": { "$ref": "#/entities/UserClaimedReward" },
+      "description": "Server-authoritative claimed reward deduplication records."
+    },
+    "/userGameHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/UserGameHistoryEntry" },
+      "description": "Server-authoritative match history entries."
+    },
+    "/cloudSaves/{saveId}": {
+      "schema": { "$ref": "#/entities/CloudSave" },
+      "description": "Versioned cloud save snapshots."
+    },
     "/competitiveProfiles/{userId}": {
       "schema": { "$ref": "#/entities/CompetitiveProfile" },
       "description": "Server-authoritative competitive ratings."
     },
     "/rankedSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/RankedSession" },
-      "description": "Active game sessions."
+      "description": "Active ranked game sessions."
+    },
+    "/gameSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/RankedSession" },
+      "description": "Anti-cheat game session nonces."
     },
     "/leaderboards/{gameId}/entries/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
-      "description": "Authoritative game leaderboards."
+      "description": "Authoritative casual game leaderboards."
+    },
+    "/rankedLeaderboards/{gameId}/entries/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Authoritative ranked game leaderboards."
     },
     "/seasons/{seasonId}": {
       "schema": { "$ref": "#/entities/Season" },
@@ -162,9 +307,21 @@
       "schema": { "$ref": "#/entities/UserSecurity" },
       "description": "Server-authoritative user security and suspension records."
     },
+    "/suspiciousScores/{scoreId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Flagged suspicious score submissions."
+    },
     "/securityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/SecurityEvent" },
       "description": "Server-authoritative security audit trail."
+    },
+    "/rateLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/RateLimitRecord" },
+      "description": "Server-managed rate limiting counters."
+    },
+    "/processedActions/{actionKey}": {
+      "schema": { "$ref": "#/entities/ProcessedAction" },
+      "description": "Server-managed request idempotency records."
     }
   }
 }

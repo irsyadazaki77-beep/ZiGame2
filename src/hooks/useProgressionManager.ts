@@ -4,6 +4,8 @@ import { progressionService } from '../services/progressionService';
 import { useToast } from '../utils/ToastContext';
 import { audio } from '../utils/audio';
 import { storageService } from '../services/storageService';
+import { getPlayerXpMultiplier } from '../config/prestigeConfig';
+import { campaignAndGuildService } from '../services/campaignAndGuildService';
 
 export function useProgressionManager(
   profile: PlayerProfile,
@@ -39,9 +41,10 @@ export function useProgressionManager(
     const durationSec = Math.floor(durationMs / 1000);
     const game = games.find(g => g.id === gameId);
     
-    // Calculate XP payload
+    // Calculate XP payload with Prestige multiplier
     const xpResult = progressionService.calculateSessionXp(gameId, score, durationSec);
-    const { earnedXp } = xpResult;
+    const prestigeMult = getPlayerXpMultiplier(profile);
+    const earnedXp = Math.max(0, Math.round(xpResult.earnedXp * prestigeMult));
     
     if (earnedXp <= 0) return;
 
@@ -59,11 +62,15 @@ export function useProgressionManager(
       audio.playLevelUp();
     }
 
+    const updatedGuild = campaignAndGuildService.recordGameplayForGuild(earnedXp);
+
     onUpdateProfile(prev => ({
       ...prev,
       xp: newTotalXp,
       level: newLevelData.level,
-      totalPlaytimeSec: (prev.totalPlaytimeSec || 0) + durationSec
+      totalPlaytimeSec: (prev.totalPlaytimeSec || 0) + durationSec,
+      guildId: updatedGuild.guildId || prev.guildId,
+      guildContributedXp: Math.max(prev.guildContributedXp || 0, updatedGuild.contributedXp)
     }));
 
     

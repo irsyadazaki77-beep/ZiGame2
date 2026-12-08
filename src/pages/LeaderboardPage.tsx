@@ -112,7 +112,7 @@ export default function LeaderboardPage({ games, currentUsername }: LeaderboardP
               category === 'seasonal' ? 'bg-amber-500 text-black' : 'text-text-secondary hover:text-text-primary'
             }`}
           >
-            <Sparkles size={13} /> Season 1
+            <Sparkles size={13} /> Season 3
           </button>
           <button
             onClick={() => { audio.playCoin(); setCategory('ranked'); setPage(1); }}

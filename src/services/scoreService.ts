@@ -1,5 +1,5 @@
 import { isFirebaseReady, auth } from './firebase';
-import { withRetry } from '../utils/resilience';
+import { withRetry, fetchWithTimeout } from '../utils/resilience';
 import { logger } from '../utils/logger';
 import { computePayloadProofClient } from '../utils/sessionCrypto';
 import { toCanonicalGameId } from '../config/canonicalGames';
@@ -58,7 +58,7 @@ export const scoreService = {
         return {};
       }
       const clientNonce = nonce || `cli_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-      const res = await fetch('/api/session/start', {
+      const res = await fetchWithTimeout('/api/session/start', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -66,7 +66,8 @@ export const scoreService = {
           nonce: clientNonce,
           sessionNonce: clientNonce,
           clientTimestamp: Date.now()
-        })
+        }),
+        timeoutMs: 7000
       });
       if (res.ok) {
         const data = await res.json();
@@ -139,7 +140,7 @@ export const scoreService = {
           headers['X-Client-Proof'] = clientProof;
         }
 
-        const res = await fetch('/api/submit-score', {
+        const res = await fetchWithTimeout('/api/submit-score', {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -154,7 +155,8 @@ export const scoreService = {
             nonce: cryptoMeta?.nonce,
             signature: cryptoMeta?.signature,
             clientProof
-          })
+          }),
+          timeoutMs: 8000
         });
 
         if (!res.ok) {

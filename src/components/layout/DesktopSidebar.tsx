@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Gamepad2, Trophy, Target, Award, User, Store, Shield, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useGameContext } from '../../contexts/GameContext';
@@ -24,7 +24,7 @@ export interface DesktopSidebarProps {
   onToggleCollapse?: () => void;
 }
 
-export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({ 
+export const DesktopSidebar: React.FC<DesktopSidebarProps> = React.memo(({ 
   collapsed = false, 
   onToggleCollapse 
 }) => {
@@ -47,7 +47,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             className="flex items-center gap-2.5 cursor-pointer select-none group"
             title="ZiGame Home"
           >
-            <div className="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-600/25 ring-1 ring-white/10 shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center shadow-md shadow-cyan-500/20 ring-1 ring-white/15 shrink-0 group-hover:scale-105 transition-transform">
               <Gamepad2 className="w-4 h-4 text-white" />
             </div>
             {!collapsed && (
@@ -55,8 +55,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                 <div className="font-display font-black tracking-wider text-sm text-text-primary leading-none">
                   ZIGAME
                 </div>
-                <span className="text-[8px] font-mono text-text-muted tracking-wider uppercase block mt-0.5">
-                  ARCADE v2
+                <span className="text-[9px] font-mono text-cyan-400 tracking-wider uppercase block mt-0.5">
+                  NEON AA · 3.0
                 </span>
               </div>
             )}
@@ -182,4 +182,4 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       </div>
     </aside>
   );
-};
+});

@@ -34,7 +34,7 @@ export const GamePageHeader: React.FC<GamePageHeaderProps> = React.memo(({
 }) => {
   return (
     <div 
-      className="relative flex-none min-h-[3rem] sm:min-h-[3.5rem] landscape:min-h-[2.5rem] h-auto w-full z-40 flex items-center justify-between pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-4 pt-[max(0.35rem,env(safe-area-inset-top,0px))] pb-1.5 sm:py-2 landscape:py-1 bg-zinc-950/95 backdrop-blur-md border-b border-white/[0.06] shadow-sm select-none"
+      className="relative flex-none min-h-[3rem] sm:min-h-[3.5rem] landscape:min-h-[2.5rem] h-auto w-full z-40 flex items-center justify-between pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-4 pt-[max(0.35rem,env(safe-area-inset-top,0px))] pb-1.5 sm:py-2 landscape:py-1 bg-zinc-950 border-b border-white/[0.06] shadow-sm select-none"
       id="arcade-top-navbar"
     >
       {/* Left: Back & Game Info */}

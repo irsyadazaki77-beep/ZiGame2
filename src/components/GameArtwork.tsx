@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { GameStats } from '../types';
 
 interface GameArtworkProps {
@@ -61,14 +61,36 @@ const GAME_THUMBNAILS: Record<string, string> = {
   deskracer: '/images/thumb_desk_racer_3d_1793880933767.jpg',
   'world-box': '/images/thumb_world_box_1794533027215.jpg',
   worldbox: '/images/thumb_world_box_1794533027215.jpg',
+  'boss-raid': '/images/thumb_titan_boss_raid_3d.svg',
+  'titan-raid': '/images/thumb_titan_boss_raid_3d.svg',
+  bossraid: '/images/thumb_titan_boss_raid_3d.svg',
 };
 
-export const GameArtwork: React.FC<GameArtworkProps> = ({ game, className = '' }) => {
+export const GameArtwork: React.FC<GameArtworkProps> = React.memo(({ game, className = '' }) => {
   const [hasError, setHasError] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   const color = game.themeColor || '#6366f1';
   const imageUrl = GAME_THUMBNAILS[game.id] || game.coverImage;
+
+  useEffect(() => {
+    setHasError(false);
+    if (!imageUrl) {
+      setIsLoaded(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete) {
+      if (el.naturalWidth > 0) {
+        setIsLoaded(true);
+      } else {
+        setHasError(true);
+      }
+    } else {
+      setIsLoaded(false);
+    }
+  }, [imageUrl]);
 
   // Define fallback pattern based on genre if image fails to load
   const getPattern = () => {
@@ -99,73 +121,77 @@ export const GameArtwork: React.FC<GameArtworkProps> = ({ game, className = '' }
     return '100% 100%, 20px 20px, 20px 20px';
   };
 
+  const fallbackArtwork = (
+    <div
+      className="w-full h-full absolute inset-0 flex items-center justify-center"
+      style={{
+        backgroundImage: getPattern(),
+        backgroundSize: getBackgroundSize(),
+        backgroundPosition: '0 0, 0 0, 10px 10px'
+      }}
+    >
+      <div
+        className="absolute w-24 h-24 rounded-full opacity-30 transition-transform duration-500 ease-out group-hover:scale-125"
+        style={{ background: `radial-gradient(circle, ${color}66 0%, transparent 70%)` }}
+      />
+
+      <div
+        className="relative z-10 text-5xl opacity-90 drop-shadow-2xl transition-transform duration-300 ease-out group-hover:scale-110"
+        style={{ filter: `drop-shadow(0 0 12px ${color}88)` }}
+      >
+        {game.icon}
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+      <div className="absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" />
+    </div>
+  );
+
   return (
     <div className={`w-full h-full relative overflow-hidden bg-[#07090e] flex items-center justify-center ${className}`}>
       {imageUrl && !hasError ? (
         <>
+          {/* Instant procedural backdrop while image decodes */}
+          {!isLoaded && fallbackArtwork}
+
           {/* Main Photo Thumbnail */}
           <img
+            ref={imgRef}
             src={imageUrl}
             alt={game.title}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => setIsLoading(false)}
+            onLoad={() => setIsLoaded(true)}
             onError={() => setHasError(true)}
-            className={`w-full h-full object-cover transition-all duration-700 ease-out group-hover:scale-105 ${
-              isLoading ? 'opacity-0 scale-95 blur-sm' : 'opacity-100 scale-100 blur-0'
+            className={`relative z-[1] w-full h-full object-cover transition-opacity duration-200 ease-out group-hover:scale-105 ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
             }`}
           />
 
           {/* Futuristic subtle color overlay tint to blend the photo into the UI theme */}
           <div 
-            className="absolute inset-0 opacity-20 mix-blend-color" 
+            className="absolute inset-0 z-[2] opacity-20 mix-blend-color pointer-events-none" 
             style={{ backgroundColor: color }}
           />
 
           {/* Vignette & Contrast Overlay to keep UI elements on top readable */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30" />
+          <div className="absolute inset-0 z-[3] bg-gradient-to-t from-black/80 via-black/20 to-black/30 pointer-events-none" />
 
-          {/* Small floating HUD-style game icon badge on top corner of image */}
+          {/* Small floating HUD-style game icon badge on bottom corner of image */}
           <div 
-            className="absolute bottom-2.5 left-2.5 w-7 h-7 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 flex items-center justify-center shadow-md select-none pointer-events-none transition-transform duration-300 group-hover:scale-110"
+            className="absolute bottom-2.5 left-2.5 z-[4] w-7 h-7 rounded-lg bg-zinc-950/85 border border-white/15 flex items-center justify-center shadow-md select-none pointer-events-none transition-transform duration-200 group-hover:scale-110"
             style={{ boxShadow: `0 0 10px ${color}33` }}
           >
-            <span className="text-sm leading-none filter drop-shadow-[0_0_5px_rgba(255,255,255,0.4)]">
+            <span className="text-sm leading-none">
               {game.icon}
             </span>
           </div>
         </>
       ) : (
-        /* Fallback procedural artwork with grid patterns and huge centered emoji */
-        <div 
-          className="w-full h-full absolute inset-0 flex items-center justify-center"
-          style={{
-            backgroundImage: getPattern(),
-            backgroundSize: getBackgroundSize(),
-            backgroundPosition: '0 0, 0 0, 10px 10px'
-          }}
-        >
-          {/* Glow effect behind icon */}
-          <div 
-            className="absolute w-24 h-24 rounded-full blur-2xl opacity-40 transition-transform duration-700 ease-out group-hover:scale-150"
-            style={{ backgroundColor: color }}
-          />
-          
-          {/* Central Icon container */}
-          <div 
-            className="relative z-10 text-5xl opacity-90 drop-shadow-2xl transition-transform duration-500 ease-out group-hover:scale-110"
-            style={{ filter: `drop-shadow(0 0 12px ${color}88)` }}
-          >
-            {game.icon}
-          </div>
-
-          {/* Decorative tech lines */}
-          <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
-          <div className="absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" />
-        </div>
+        fallbackArtwork
       )}
     </div>
   );
-};
+});
 

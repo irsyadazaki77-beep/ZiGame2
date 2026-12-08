@@ -186,12 +186,13 @@ describe('Game Engine Hardening & 3D Cleanup (Fase 2)', () => {
     });
   });
 
-  describe('40 Canonical Games Catalog Consistency', () => {
-    it('has exactly 40 canonical games in CANONICAL_GAME_IDS', () => {
-      expect(CANONICAL_GAME_IDS.length).toBe(40);
+  describe('41 Canonical Games Catalog Consistency', () => {
+    it('has exactly 41 canonical games in CANONICAL_GAME_IDS', () => {
+      expect(CANONICAL_GAME_IDS.length).toBe(41);
       expect(CANONICAL_GAME_IDS).toContain('wizard-chess');
       expect(CANONICAL_GAME_IDS).toContain('desk-racer');
       expect(CANONICAL_GAME_IDS).toContain('world-box');
+      expect(CANONICAL_GAME_IDS).toContain('boss-raid');
     });
 
     it('every canonical game ID is registered in GAME_REGISTRY', () => {

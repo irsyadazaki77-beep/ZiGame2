@@ -70,6 +70,17 @@ export async function createGameSession(
     const db = getDb();
     await db.collection('gameSessions').doc(sessionId).set(session);
   } else {
+    if (memoryStore.sessions.size >= 2000) {
+      for (const [id, existing] of memoryStore.sessions.entries()) {
+        if (existing.consumed || now > existing.expiresAt) {
+          memoryStore.sessions.delete(id);
+        }
+      }
+      if (memoryStore.sessions.size >= 2000) {
+        const oldest = memoryStore.sessions.keys().next().value;
+        if (oldest) memoryStore.sessions.delete(oldest);
+      }
+    }
     memoryStore.sessions.set(sessionId, session);
   }
 

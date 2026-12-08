@@ -194,9 +194,12 @@ export default function WorldBoxGame({ onGameOver, onScoreUpdate, highScore }: G
         screenShake.trigger(intensity);
         if (intensity === 'heavy') {
           stageRef.current?.cameraRig.addTrauma(0.65);
+          stageRef.current?.triggerChromaticPulse(0.75);
+          stageRef.current?.triggerHitStop(0.045);
           haptics.trigger('heavy');
         } else if (intensity === 'medium') {
           stageRef.current?.cameraRig.addTrauma(0.35);
+          stageRef.current?.triggerChromaticPulse(0.35);
           haptics.trigger('medium');
         }
       }
@@ -213,7 +216,9 @@ export default function WorldBoxGame({ onGameOver, onScoreUpdate, highScore }: G
     const engine = engineRef.current;
     if (!engine) return;
     const targetId = overrideUnitId !== undefined ? overrideUnitId : selectedUnitIdRef.current;
-    setHud(engine.getHudSnapshot(targetId));
+    const snap = engine.getHudSnapshot(targetId);
+    setHud(snap);
+    audioController.syncIntensityFromGameplay(snap.kingdomCount, snap.warsCount > 0);
   }, []);
 
   const regenerateWorld = useCallback(
@@ -363,6 +368,26 @@ export default function WorldBoxGame({ onGameOver, onScoreUpdate, highScore }: G
       if (!coords) return;
       isPaintingRef.current = true;
       haptics.trigger('light');
+      const wp = tileToWorld3D(coords.tx, coords.ty, engine.state.gridW, engine.state.gridH);
+      const pan = Math.max(-0.9, Math.min(0.9, wp.x / 32));
+      const activeToolMeta = GOD_POWERS_CATALOG.find((t) => t.id === selectedToolRef.current);
+      if (activeToolMeta?.category === 'disasters') {
+        stage.triggerImpactJuice({
+          x: wp.x,
+          y: 1.25,
+          z: wp.z,
+          colorHex: 0xf97316,
+          hitStopSec: 0.045,
+          trauma: 0.58,
+          chromatic: 0.72,
+          fovKick: -3,
+          shockwaveRadius: Math.max(4.0, brushRadiusRef.current * 1.8)
+        });
+        audioController.playSpatialSfx('explosion', pan, 0.92);
+      } else if (activeToolMeta?.category === 'civilization' || activeToolMeta?.category === 'nature') {
+        stage.triggerShockwave(wp.x, 1.05, wp.z, 0x38bdf8, Math.max(2.2, brushRadiusRef.current * 1.1), 0.42);
+        audioController.playSpatialSfx('powerup', pan, 1.15);
+      }
       engine.applyToolAtTile(
         selectedToolRef.current,
         coords.tx,

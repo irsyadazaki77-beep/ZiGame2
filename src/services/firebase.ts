@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut, onAuthStateChanged, User } from 'firebase/auth';
-import { initializeFirestore, getFirestore, setLogLevel, doc, getDoc, getDocFromServer, setDoc, updateDoc } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc } from 'firebase/firestore';
 import { logger } from '../utils/logger';
 
 export enum OperationType {
@@ -67,6 +67,18 @@ interface AppletFirebaseConfig {
   firestoreDatabaseId?: string;
 }
 
+function isPlaceholderConfigValue(val: string | undefined): boolean {
+  if (!val || typeof val !== 'string') return true;
+  const trimmed = val.trim();
+  return !trimmed || trimmed.includes('YOUR_') || trimmed === 'remixed-project-id';
+}
+
+function pickConfigValue(envVal: string | undefined, fallbackVal: string | undefined, defaultVal = ''): string {
+  if (!isPlaceholderConfigValue(envVal)) return envVal!.trim();
+  if (!isPlaceholderConfigValue(fallbackVal)) return fallbackVal!.trim();
+  return defaultVal;
+}
+
 function loadAppletConfigFallback(): AppletFirebaseConfig {
   try {
     const modules = import.meta.glob('../../firebase-applet-config.json', { eager: true });
@@ -74,7 +86,7 @@ function loadAppletConfigFallback(): AppletFirebaseConfig {
       | ({ default?: AppletFirebaseConfig } & AppletFirebaseConfig)
       | undefined;
     const raw: AppletFirebaseConfig = (mod && 'default' in mod && mod.default ? mod.default : mod) || {};
-    if (raw.projectId?.includes('YOUR_FIREBASE_PROJECT_ID') || raw.apiKey?.includes('YOUR_API_KEY')) {
+    if (isPlaceholderConfigValue(raw.projectId) || isPlaceholderConfigValue(raw.apiKey)) {
       return {};
     }
     return raw;
@@ -85,15 +97,15 @@ function loadAppletConfigFallback(): AppletFirebaseConfig {
 
 const devFallbackConfig = loadAppletConfigFallback();
 
-// Configuration priority: VITE_FIREBASE_* env vars first, with fallback to firebase-applet-config.json
+// Configuration priority: validated VITE_FIREBASE_* env vars first, with fallback to firebase-applet-config.json
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || devFallbackConfig.apiKey || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || devFallbackConfig.authDomain || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || devFallbackConfig.projectId || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || devFallbackConfig.storageBucket || '',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || devFallbackConfig.messagingSenderId || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || devFallbackConfig.appId || '',
-  firestoreDatabaseId: import.meta.env.VITE_FIRESTORE_DATABASE_ID || devFallbackConfig.firestoreDatabaseId || '(default)'
+  apiKey: pickConfigValue(import.meta.env.VITE_FIREBASE_API_KEY, devFallbackConfig.apiKey),
+  authDomain: pickConfigValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN, devFallbackConfig.authDomain),
+  projectId: pickConfigValue(import.meta.env.VITE_FIREBASE_PROJECT_ID, devFallbackConfig.projectId),
+  storageBucket: pickConfigValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET, devFallbackConfig.storageBucket),
+  messagingSenderId: pickConfigValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID, devFallbackConfig.messagingSenderId),
+  appId: pickConfigValue(import.meta.env.VITE_FIREBASE_APP_ID, devFallbackConfig.appId),
+  firestoreDatabaseId: pickConfigValue(import.meta.env.VITE_FIRESTORE_DATABASE_ID, devFallbackConfig.firestoreDatabaseId, '(default)')
 };
 
 let app: any;
@@ -102,6 +114,19 @@ let db: any = null;
 let provider: any = null;
 let isInitialized = false;
 let initErrorMessage: string | null = null;
+
+export async function testConnection(): Promise<boolean> {
+  if (!db) return false;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('the client is offline')) {
+      logger.warn('Please check your Firebase configuration. The client is offline.');
+    }
+    return false;
+  }
+}
 
 try {
   if (firebaseConfig.apiKey && firebaseConfig.projectId) {
@@ -126,11 +151,7 @@ try {
     isInitialized = true;
 
     if (typeof window !== 'undefined' && !import.meta.env.VITEST && import.meta.env.MODE !== 'test') {
-      getDocFromServer(doc(db, 'test', 'connection')).catch((err) => {
-        if (err instanceof Error && err.message.includes('the client is offline')) {
-          logger.warn('Please check your Firebase configuration. The client is offline.');
-        }
-      });
+      void testConnection();
     }
   } else {
     initErrorMessage = 'Firebase client configuration missing. Set VITE_FIREBASE_API_KEY and VITE_FIREBASE_PROJECT_ID (or provide firebase-applet-config.json in development). Cloud sync & ranked login are disabled; Offline Guest Mode remains available.';

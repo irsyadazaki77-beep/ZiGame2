@@ -47,6 +47,35 @@ test.describe('ZiGame Critical User Flows — Desktop & Mobile E2E Suite', () =>
     await expect(canvasOrOverlay.first()).toBeVisible();
   });
 
+  test('ZIGAME 3.0 Seasonal Hub, Battle Pass S3, League/Guilds, Boss Raid 3D & Prestige Flows', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+    await expect(page.getByTestId('seasonal-live-hub')).toBeVisible();
+
+    await page.goto('/challenges?tab=battlepass');
+    await expect(page.getByTestId('battle-pass-track')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Season 3: Neon Ascension' })).toBeVisible();
+
+    await page.goto('/challenges?tab=league');
+    await expect(page.getByTestId('guild-team-challenges')).toBeVisible();
+
+    await page.goto('/challenges?tab=bossraid');
+    await expect(page.getByTestId('launch-boss-raid-btn')).toBeVisible();
+
+    await page.goto('/profile');
+    const prestigeTab = page.getByRole('tab', { name: /Prestige/i });
+    await expect(prestigeTab).toBeVisible();
+    await prestigeTab.click();
+    await expect(page.getByTestId('prestige-identity-panel')).toBeVisible();
+
+    await page.goto('/game/boss-raid');
+    await expect(page.locator('canvas').first()).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
   test('Mobile Viewport No Horizontal Scroll Overflow Check', async ({ page, viewport }) => {
     // Only verify on mobile viewports
     if (viewport && viewport.width <= 500) {

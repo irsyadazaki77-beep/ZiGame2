@@ -43,7 +43,8 @@ export const CANONICAL_GAME_IDS = [
   'hex-dominion',
   'wizard-chess',
   'desk-racer',
-  'world-box'
+  'world-box',
+  'boss-raid'
 ] as const;
 
 export type CanonicalGameId = typeof CANONICAL_GAME_IDS[number];
@@ -94,7 +95,8 @@ export const CANONICAL_GAME_METADATA: Record<CanonicalGameId, CanonicalGameMetad
   'hex-dominion': { id: 'hex-dominion', title: 'Hex Dominion', genre: 'Strategy / Turn-Based' },
   'wizard-chess': { id: 'wizard-chess', title: 'Wizard Chess 3D', genre: '3D Strategy / Chess' },
   'desk-racer': { id: 'desk-racer', title: 'Desk Racer', genre: '3D Racing / Time-Trial' },
-  'world-box': { id: 'world-box', title: 'WorldBox: God Simulator', genre: 'Strategy / God Sandbox' }
+  'world-box': { id: 'world-box', title: 'WorldBox: God Simulator', genre: 'Strategy / God Sandbox' },
+  'boss-raid': { id: 'boss-raid', title: 'Titan Boss Raid 3D', genre: '3D Boss Raid / Action' }
 };
 
 /**
@@ -142,6 +144,7 @@ export const GAME_ID_ALIAS_MAP: Record<string, CanonicalGameId> = {
   'wizard-chess': 'wizard-chess',
   'desk-racer': 'desk-racer',
   'world-box': 'world-box',
+  'boss-raid': 'boss-raid',
 
   // Legacy shorthand & slug aliases
   'brick': 'brick-breaker',
@@ -198,7 +201,10 @@ export const GAME_ID_ALIAS_MAP: Record<string, CanonicalGameId> = {
   'microracer': 'desk-racer',
   'worldbox': 'world-box',
   'god-simulator': 'world-box',
-  'godsim': 'world-box'
+  'godsim': 'world-box',
+  'titan-boss-raid': 'boss-raid',
+  'titan-raid': 'boss-raid',
+  'bossraid': 'boss-raid'
 };
 
 /**

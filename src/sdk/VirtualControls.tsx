@@ -256,7 +256,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
               releaseJoystick();
             }}
             style={{ width: `${joystickSize}px`, height: `${joystickSize}px` }}
-            className="relative rounded-full bg-zinc-950/75 border border-white/10 backdrop-blur-md flex items-center justify-center shadow-xl touch-none"
+            className="relative rounded-full bg-zinc-950/90 flex items-center justify-center shadow-xl touch-none"
           >
             <div className="w-12 h-12 rounded-full border border-white/10 pointer-events-none" />
             <div
@@ -271,7 +271,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           <div
             role="group"
             aria-label="Virtual D-Pad"
-            className="relative w-36 h-36 rounded-full bg-zinc-950/75 border border-white/10 backdrop-blur-md shadow-xl flex items-center justify-center touch-none"
+            className="relative w-36 h-36 rounded-full bg-zinc-950/90 shadow-xl flex items-center justify-center touch-none"
           >
             <button
               type="button"
@@ -339,7 +339,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             onPointerUp={(e) => handleActionButton('B', false, e)}
             onPointerCancel={(e) => handleActionButton('B', false, e)}
             onPointerLeave={(e) => handleActionButton('B', false, e)}
-            className="w-12 h-12 rounded-full bg-zinc-900/85 active:bg-amber-500 active:text-slate-950 text-zinc-100 font-mono font-bold text-sm border border-white/15 backdrop-blur-md shadow-xl flex items-center justify-center active:scale-95 transition-all touch-none"
+            className="w-12 h-12 rounded-full bg-zinc-900/95 active:bg-amber-500 active:text-slate-950 text-zinc-100 font-mono font-bold text-sm border border-white/15 shadow-xl flex items-center justify-center active:scale-95 transition-all touch-none"
           >
             {labelB}
           </button>
@@ -351,7 +351,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           onPointerUp={(e) => handleActionButton('A', false, e)}
           onPointerCancel={(e) => handleActionButton('A', false, e)}
           onPointerLeave={(e) => handleActionButton('A', false, e)}
-          className="w-16 h-16 rounded-full bg-indigo-600/90 active:bg-indigo-400 text-white font-mono font-bold text-base border border-indigo-400/40 backdrop-blur-md shadow-xl flex items-center justify-center active:scale-95 transition-all touch-none"
+          className="w-16 h-16 rounded-full bg-indigo-600/95 active:bg-indigo-400 text-white font-mono font-bold text-base border border-indigo-400/40 shadow-xl flex items-center justify-center active:scale-95 transition-all touch-none"
         >
           {labelA}
         </button>

@@ -7,8 +7,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { useGameContext } from '../contexts/GameContext';
 import { useToast } from '../utils/ToastContext';
 
-import { ProfileHeader } from '../components/profile/ProfileHeader';
+import { ProfileHeader, ProfileTab } from '../components/profile/ProfileHeader';
 import { ProfileOverview } from '../components/profile/ProfileOverview';
+import { PrestigeIdentityPanel } from '../components/profile/PrestigeIdentityPanel';
 import { ProfileMastery } from '../components/profile/ProfileMastery';
 import { ProfileAchievements } from '../components/profile/ProfileAchievements';
 import { ProfileFriends } from '../components/profile/ProfileFriends';
@@ -22,7 +23,7 @@ interface ProfilePageProps {
   recentlyPlayed: RecentlyPlayedEntry[];
   masteries: Record<string, GameMastery>;
   totalPlays: number;
-  onUpdateProfile: (newProfile: PlayerProfile) => void;
+  onUpdateProfile: (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => void;
   onResetStats: () => void;
   onLogout?: () => void;
   onLoginSuccess?: (
@@ -70,7 +71,7 @@ export default function ProfilePage({
   };
 
   // Navigation Tabs within Profile
-  const [activeTab, setActiveTab] = useState<'overview' | 'mastery' | 'achievements' | 'friends' | 'settings' | 'auth'>('overview');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   
   // Auth Form States
   const [isRegistering, setIsRegistering] = useState(false);
@@ -398,6 +399,13 @@ export default function ProfilePage({
             recentlyPlayed={recentlyPlayed}
             onSelectGame={onSelectGame}
             onClearRecentlyPlayed={onClearRecentlyPlayed}
+          />
+        )}
+
+        {activeTab === 'prestige' && (
+          <PrestigeIdentityPanel
+            profile={profile}
+            onUpdateProfile={onUpdateProfile}
           />
         )}
 

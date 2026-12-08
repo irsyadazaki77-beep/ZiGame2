@@ -16,7 +16,7 @@ export const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { path: '/profile', label: 'Profil', icon: User },
 ];
 
-export const MobileNavigation: React.FC = () => {
+export const MobileNavigation: React.FC = React.memo(() => {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -52,4 +52,4 @@ export const MobileNavigation: React.FC = () => {
       })}
     </nav>
   );
-};
+});

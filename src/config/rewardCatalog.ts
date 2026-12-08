@@ -19,7 +19,12 @@ export type RewardClaimType =
   | 'challenge'
   | 'quest_tier'
   | 'starter_pack'
-  | 'level_up';
+  | 'level_up'
+  | 'battle_pass'
+  | 'boss_raid'
+  | 'guild_challenge'
+  | 'tournament'
+  | 'prestige';
 
 
 export interface AuthoritativeRewardDefinition {
@@ -117,7 +122,6 @@ export function resolveAuthoritativeReward(
 
     case 'daily_mission': {
       const canonical = getCanonicalClaimId(sanitizedId, 'daily_mission');
-      // Exact pattern check for daily mission: m_YYYY-MM-DD_1, m_YYYY-MM-DD_2, m_YYYY-MM-DD_3
       const dailyMissionMatch = canonical.match(/^m_(\d{4}-\d{2}-\d{2})_([123])$/);
       if (dailyMissionMatch) {
         const index = dailyMissionMatch[2];
@@ -130,7 +134,6 @@ export function resolveAuthoritativeReward(
         }
       }
 
-      // Daily Login Streak: streak_YYYY-MM-DD_[1-7]
       const streakMatch = canonical.match(/^streak_(\d{4}-\d{2}-\d{2})_([1-7])$/);
       if (streakMatch) {
         const dayIdx = parseInt(streakMatch[2], 10);
@@ -147,7 +150,6 @@ export function resolveAuthoritativeReward(
     }
 
     case 'challenge': {
-      // 1. Daily Challenge exact pattern check: daily_YYYY-MM-DD_1, daily_YYYY-MM-DD_2, daily_YYYY-MM-DD_3
       const dailyMatch = sanitizedId.match(/^daily_(\d{4}-\d{2}-\d{2})_([123])$/);
       if (dailyMatch) {
         const index = dailyMatch[2];
@@ -160,7 +162,6 @@ export function resolveAuthoritativeReward(
         }
       }
 
-      // 2. Weekly Challenge exact pattern check: weekly_YYYY-Www_1, weekly_YYYY-Www_2, weekly_YYYY-Www_3
       const weeklyMatch = sanitizedId.match(/^weekly_(\d{4}-W\d{2})_([123])$/);
       if (weeklyMatch) {
         const index = weeklyMatch[2];
@@ -173,13 +174,11 @@ export function resolveAuthoritativeReward(
         }
       }
 
-      // 3. Registered Seasonal/Special Challenge check
       if (sanitizedId in AUTHORITATIVE_SEASONAL_CHALLENGES) {
         const seasonal = AUTHORITATIVE_SEASONAL_CHALLENGES[sanitizedId];
         return { ...seasonal, canonicalId: sanitizedId };
       }
 
-      // 4. Asynchronous Friend Challenge bounty check: ch_<timestamp>_<rand>
       if (/^ch_[a-zA-Z0-9_-]{4,64}$/.test(sanitizedId)) {
         return {
           rewardCoins: 150,
@@ -189,7 +188,6 @@ export function resolveAuthoritativeReward(
         };
       }
 
-      // Rejects any arbitrary/unregistered challenge ID
       return null;
     }
 
@@ -213,6 +211,85 @@ export function resolveAuthoritativeReward(
       const level = targetNum || parseInt(sanitizedId.replace(/\D/g, ''), 10);
       if (!level || isNaN(level) || level < 2 || level > 100) return null;
       return { rewardCoins: 50, rewardXp: 0, title: `Player Level ${level} Reached`, canonicalId: `level_up_${level}` };
+    }
+
+    case 'battle_pass': {
+      const freeMatch = sanitizedId.match(/^bp_free_(\d{1,2})$/);
+      if (freeMatch) {
+        const tier = parseInt(freeMatch[1], 10);
+        if (tier < 1 || tier > 50) return null;
+        if (tier === 10 || tier === 25 || tier === 35 || tier === 50) {
+          return { rewardCoins: 25, rewardXp: 0, title: `Battle Pass Free Tier ${tier}`, canonicalId: sanitizedId };
+        }
+        const freeCoins = tier % 5 === 0 ? 45 + tier * 2 : 15 + (tier % 5) * 5;
+        return { rewardCoins: freeCoins, rewardXp: 0, title: `Battle Pass Free Tier ${tier}`, canonicalId: sanitizedId };
+      }
+
+      const cyberMatch = sanitizedId.match(/^bp_cyber_(\d{1,2})$/);
+      if (cyberMatch) {
+        const tier = parseInt(cyberMatch[1], 10);
+        if (tier < 1 || tier > 50) return null;
+        const specialTiers = new Set([1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]);
+        const coins = specialTiers.has(tier) ? 35 : 35 + tier * 3;
+        return { rewardCoins: coins, rewardXp: 0, title: `Battle Pass Cyber Tier ${tier}`, canonicalId: sanitizedId };
+      }
+
+      const bonusMatch = sanitizedId.match(/^bp_bonus_(\d{2,3})$/);
+      if (bonusMatch) {
+        const tier = parseInt(bonusMatch[1], 10);
+        if (tier < 51 || tier > 150) return null;
+        return { rewardCoins: 75, rewardXp: 0, title: `Battle Pass Prestige Bonus ${tier}`, canonicalId: sanitizedId };
+      }
+      return null;
+    }
+
+    case 'boss_raid': {
+      const bossTiers: Record<string, { rewardCoins: number; rewardXp: number; title: string }> = {
+        boss_raid_tier_1: { rewardCoins: 120, rewardXp: 220, title: 'World Boss Tier 1: Penembus Perisai' },
+        boss_raid_tier_2: { rewardCoins: 240, rewardXp: 450, title: 'World Boss Tier 2: Penghancur Reaktor' },
+        boss_raid_tier_3: { rewardCoins: 380, rewardXp: 800, title: 'World Boss Tier 3: Titan Breaker' },
+        boss_raid_tier_4: { rewardCoins: 500, rewardXp: 1250, title: 'World Boss Tier 4: Komandan Omega' },
+      };
+      const match = bossTiers[sanitizedId];
+      return match ? { ...match, canonicalId: sanitizedId } : null;
+    }
+
+    case 'guild_challenge': {
+      const guildMatch = sanitizedId.match(/^guild_chal_(\d{4}-W\d{2})_([123])$/);
+      if (guildMatch) {
+        const idx = guildMatch[2];
+        if (idx === '1') return { rewardCoins: 200, rewardXp: 350, title: 'Guild Challenge: Mobilisasi', canonicalId: sanitizedId };
+        if (idx === '2') return { rewardCoins: 320, rewardXp: 500, title: 'Guild Challenge: Gempur Titan', canonicalId: sanitizedId };
+        return { rewardCoins: 350, rewardXp: 600, title: 'Guild Challenge: Supremasi', canonicalId: sanitizedId };
+      }
+      if (/^guild_supply_(\d{4}-W\d{2})$/.test(sanitizedId)) {
+        return { rewardCoins: 250, rewardXp: 300, title: 'Guild Weekly Supply Drop', canonicalId: sanitizedId };
+      }
+      return null;
+    }
+
+    case 'tournament': {
+      const divs: Record<string, { rewardCoins: number; rewardXp: number; title: string }> = {
+        tourn_bronze: { rewardCoins: 150, rewardXp: 200, title: 'Tournament Bounty: Bronze Circuit' },
+        tourn_silver: { rewardCoins: 300, rewardXp: 400, title: 'Tournament Bounty: Silver Matrix' },
+        tourn_gold: { rewardCoins: 450, rewardXp: 700, title: 'Tournament Bounty: Gold Overdrive' },
+        tourn_apex: { rewardCoins: 500, rewardXp: 1200, title: 'Tournament Bounty: Cyber Apex League' },
+      };
+      const match = divs[sanitizedId];
+      return match ? { ...match, canonicalId: sanitizedId } : null;
+    }
+
+    case 'prestige': {
+      const pMatch = sanitizedId.match(/^prestige_rank_([1-9]|10)$/);
+      if (pMatch) {
+        return {
+          rewardCoins: 350,
+          rewardXp: 0,
+          title: `Prestige Ascension Rank ${pMatch[1]}`,
+          canonicalId: sanitizedId,
+        };
+      }
+      return null;
     }
 
     default:

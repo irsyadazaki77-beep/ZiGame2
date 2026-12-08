@@ -9,7 +9,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  LaserBeamPool3D
 } from '../../utils/threeStage';
 import { Shield, Cpu, Zap, PlusCircle } from 'lucide-react';
 
@@ -30,6 +31,7 @@ interface InvaderDrone3D {
   hp: number;
   maxHp: number;
   speed: number;
+  isElite: boolean;
 }
 
 function buildTurretPad3D(): { group: THREE.Group; head: THREE.Group } {
@@ -146,7 +148,16 @@ export default function OrbitalDefenseGame({
     setEnergy(ds.energy);
     targetSlot.level += 1;
     populateTurretHead(targetSlot.head, targetSlot.level);
-    audioController.playPowerup();
+    audioController.playSpatialSfx('powerup', targetSlot.x / 6, 1.15);
+    stageRef.current?.registerStyleAction(65, 10, `TURRET LV.${targetSlot.level}`);
+    stageRef.current?.triggerImpactJuice({
+      x: targetSlot.x,
+      y: 0.6,
+      z: targetSlot.z,
+      colorHex: targetSlot.level === 3 ? 0xf59e0b : targetSlot.level === 2 ? 0xa855f7 : 0x38bdf8,
+      shockwaveRadius: 2.8,
+      debrisCount: 6,
+    });
     stageRef.current?.particles.burst(targetSlot.x, 0.6, targetSlot.z, 20, 0x38bdf8, 6);
   }, []);
 
@@ -162,6 +173,7 @@ export default function OrbitalDefenseGame({
     setEnergy(120);
     setCoreHp(100);
     setWave(1);
+    stageRef.current?.resetStyleRank();
 
     slotsRef.current.forEach((s, idx) => {
       s.level = idx < 2 ? 1 : 0;
@@ -263,43 +275,79 @@ export default function OrbitalDefenseGame({
         g.add(hull);
         g.visible = false;
         stage.scene.add(g);
-        return { mesh: g, angle: 0, radius: 11.5, hp: 2, maxHp: 2, speed: 1.55 };
+        return { mesh: g, angle: 0, radius: 11.5, hp: 2, maxHp: 2, speed: 1.55, isElite: false };
       },
       (d) => {
         d.mesh.visible = false;
+        d.mesh.scale.setScalar(1);
+        d.isElite = false;
       },
-      12
+      14
     );
     dronePoolRef.current = dronePool;
 
+    // AA Orbital Turret Laser Beam Pool
+    const laserBeams = new LaserBeamPool3D(stage.scene, 14, 0x38bdf8);
+    let spawnedCounter = 0;
+
+    // Register AA Overdrive Ultimate: Orbital EMP Nova
+    stage.setOverdriveHandler(() => {
+      const ds = defenseStateRef.current;
+      const active = dronePool.getActiveItems();
+      let destroyed = 0;
+      for (let i = active.length - 1; i >= 0; i--) {
+        const d = active[i];
+        const dx = d.mesh.position.x;
+        const dz = d.mesh.position.z;
+        stage.debris.spawn(dx, 0.7, dz, 10, 0xf59e0b, 8.5);
+        stage.particles.burst(dx, 0.7, dz, 14, 0x38bdf8, 8);
+        dronePool.release(i);
+        destroyed++;
+      }
+      ds.coreHp = Math.min(100, ds.coreHp + 20);
+      ds.energy += 60;
+      setCoreHp(ds.coreHp);
+      setEnergy(ds.energy);
+      const bonus = 150 + destroyed * 35;
+      addScore(bonus);
+      stage.spawnFloatingText(`EMP NOVA +${bonus}!`, 0, 2.5, 0, '#fde047', { scale: 1.4 });
+    });
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       coreSphere.rotation.y = elapsed * 1.4;
       gyroRing1.rotation.z = elapsed * 2.1;
       gyroRing2.rotation.y = -elapsed * 1.8;
+      laserBeams.update(dt);
 
       if (gameStateRef.current !== 'playing') return;
 
       const ds = defenseStateRef.current;
       const activeDrones = dronePool.getActiveItems();
 
-      // Spawn spiralling invader drones
+      // Spawn spiralling invader drones (every 5th in wave 2+ is an Elite Dreadnought!)
       ds.spawnTimer -= dt;
       if (ds.spawnTimer <= 0) {
         ds.spawnTimer = Math.max(0.45, 1.35 - ds.wave * 0.08);
+        spawnedCounter += 1;
+        const isElite = ds.wave >= 2 && spawnedCounter % 5 === 0;
         const angle = Math.random() * Math.PI * 2;
         const r = 11.5;
-        const maxHp = 2 + Math.floor(ds.wave * 0.8);
+        const baseHp = 2 + Math.floor(ds.wave * 0.8);
+        const maxHp = isElite ? Math.round(baseHp * 2.4) : baseHp;
         const d = dronePool.acquire();
         d.angle = angle;
         d.radius = r;
         d.hp = maxHp;
         d.maxHp = maxHp;
-        d.speed = 1.55 + Math.min(1.5, ds.wave * 0.12);
+        d.isElite = isElite;
+        d.speed = (1.55 + Math.min(1.5, ds.wave * 0.12)) * (isElite ? 0.78 : 1.0);
+        d.mesh.scale.setScalar(isElite ? 1.65 : 1.0);
         d.mesh.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
         d.mesh.visible = true;
       }
 
-      // Turrets track and fire at nearest drone
+      // Turrets track and fire glowing 3D orbital lasers at nearest drone
       for (const slot of slotsRef.current) {
         if (slot.level <= 0) continue;
         slot.cooldown -= dt;
@@ -321,15 +369,22 @@ export default function OrbitalDefenseGame({
           if (slot.cooldown <= 0) {
             slot.cooldown = Math.max(0.22, 0.65 - slot.level * 0.14);
             nearest.hp -= slot.level;
+            const beamColor = slot.level === 3 ? 0xf59e0b : slot.level === 2 ? 0xa855f7 : 0x38bdf8;
+            laserBeams.fire(
+              [slot.x, 0.48, slot.z],
+              [nearest.mesh.position.x, 0.7, nearest.mesh.position.z],
+              beamColor,
+              0.12
+            );
             stage.particles.burst(
               nearest.mesh.position.x,
               0.7,
               nearest.mesh.position.z,
               6,
-              0x38bdf8,
+              beamColor,
               4.5
             );
-            audioController.playLaser();
+            audioController.playSpatialSfx('laser', slot.x / 10, 1.0 + slot.level * 0.08);
           }
         }
       }
@@ -340,21 +395,58 @@ export default function OrbitalDefenseGame({
         if (d.hp <= 0) {
           const dx = d.mesh.position.x;
           const dz = d.mesh.position.z;
-          stage.particles.burst(dx, 0.7, dz, 18, 0xf59e0b, 7.5);
-          stage.spawnFloatingText('+25', dx, 1.35, dz, '#facc15', { scale: 1.05 });
+          const wasElite = d.isElite;
+          const styleSnap = stage.registerStyleAction(
+            wasElite ? 160 : 50,
+            wasElite ? 22 : 7,
+            wasElite ? 'ELITE DREADNOUGHT!' : 'DRONE DOWN'
+          );
+          const pts = Math.round((wasElite ? 80 : 25) * styleSnap.multiplier);
+          stage.particles.burst(dx, 0.7, dz, wasElite ? 32 : 18, wasElite ? 0xf43f5e : 0xf59e0b, 7.5);
+          if (wasElite) {
+            stage.triggerFinisherSlowMo(dx, 0.85, dz, 0xf59e0b);
+          } else {
+            stage.triggerImpactJuice({
+              x: dx,
+              y: 0.7,
+              z: dz,
+              colorHex: 0xf59e0b,
+              trauma: 0.18,
+              shockwaveRadius: 2.6,
+              debrisCount: 8,
+            });
+          }
+          stage.spawnFloatingText(
+            wasElite ? `ELITE +${pts}!` : `+${pts}`,
+            dx,
+            1.4,
+            dz,
+            wasElite ? '#fde047' : '#facc15',
+            { scale: wasElite ? 1.35 : 1.05 }
+          );
           dronePool.release(i);
-          ds.energy += 15;
+          ds.energy += wasElite ? 35 : 15;
           setEnergy(ds.energy);
-          addScore(25);
-          audioController.playScore();
+          addScore(pts);
+          audioController.playSpatialSfx(wasElite ? 'explosion' : 'score', dx / 11, wasElite ? 0.9 : 1.08);
           ds.kills += 1;
           if (ds.kills >= 8 + ds.wave * 3) {
             ds.kills = 0;
             ds.wave += 1;
             setWave(ds.wave);
-            stage.kickFov(4);
+            stage.registerStyleAction(180, 25, `WAVE ${ds.wave} CLEAR`);
+            stage.triggerImpactJuice({
+              x: 0,
+              y: 1.2,
+              z: 0,
+              colorHex: 0x22d3ee,
+              fovKick: 5,
+              chromatic: 0.5,
+              shockwaveRadius: 8.5,
+              debrisCount: 12,
+            });
             stage.spawnFloatingText(`WAVE ${ds.wave}!`, 0, 2.2, 0, '#22d3ee', { scale: 1.4 });
-            audioController.playPowerup();
+            audioController.playSpatialSfx('powerup', 0, 1.2);
           }
           continue;
         }
@@ -371,13 +463,24 @@ export default function OrbitalDefenseGame({
           ds.coreHp = Math.max(0, ds.coreHp - 20);
           setCoreHp(ds.coreHp);
           stage.particles.burst(0, 1.2, 0, 30, 0xef4444, 9);
-          stage.triggerTrauma(0.65);
+          stage.triggerImpactJuice({
+            x: 0,
+            y: 1.1,
+            z: 0,
+            colorHex: 0xef4444,
+            hitStopSec: 0.055,
+            trauma: 0.72,
+            chromatic: 0.9,
+            shockwaveRadius: 6.0,
+            debrisCount: 16,
+          });
           if (ds.coreHp <= 0) {
+            stage.triggerFinisherSlowMo(0, 1.2, 0, 0xef4444);
             audioController.playGameOver();
             triggerGameOver(scoreRef.current);
             return;
           }
-          audioController.playHit();
+          audioController.playSpatialSfx('explosion', 0, 0.88);
         }
       }
     });

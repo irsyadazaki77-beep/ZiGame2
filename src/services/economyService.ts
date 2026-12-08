@@ -4,6 +4,7 @@ import { ShopItem, PlayerProfile } from '../types';
 import { storageService } from './storageService';
 import { SERVER_SHOP_CATALOG, getAuthoritativeCatalogItem } from '../config/shopCatalog';
 import { resolveAuthoritativeReward, RewardClaimType } from '../config/rewardCatalog';
+import { fetchWithTimeout } from '../utils/resilience';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
@@ -97,7 +98,7 @@ export const economyService = {
       if (!headers['Authorization']) {
         return getLocalProfileWithCoins().coins;
       }
-      const res = await fetch('/api/economy', { headers });
+      const res = await fetchWithTimeout('/api/economy', { headers, timeoutMs: 7000 });
       if (res.ok) {
         const data = await res.json();
         return typeof data.coins === 'number' ? data.coins : null;
@@ -130,13 +131,14 @@ export const economyService = {
         };
       }
 
-      const res = await fetch('/api/buy-item', {
+      const res = await fetchWithTimeout('/api/buy-item', {
         method: 'POST',
         headers: {
           ...headers,
           'X-Idempotency-Key': idempotencyKey
         },
-        body: JSON.stringify({ itemId, idempotencyKey })
+        body: JSON.stringify({ itemId, idempotencyKey }),
+        timeoutMs: 8000
       });
       const data = await res.json();
       if (!res.ok) {
@@ -177,12 +179,13 @@ export const economyService = {
       }
 
       const spinIdempotencyKey = generateIdempotencyKey('spin');
-      const res = await fetch('/api/spin', {
+      const res = await fetchWithTimeout('/api/spin', {
         method: 'POST',
         headers: {
           ...headers,
           'X-Idempotency-Key': spinIdempotencyKey
-        }
+        },
+        timeoutMs: 8000
       });
       const data = await res.json();
       if (!res.ok) {
@@ -211,7 +214,7 @@ export const economyService = {
         };
       }
 
-      const res = await fetch('/api/spin-status', { headers });
+      const res = await fetchWithTimeout('/api/spin-status', { headers, timeoutMs: 6000 });
       if (res.ok) {
         const data = await res.json();
         return { canSpin: !!data.canSpin, lastSpinDate: data.lastSpinDate };
@@ -231,7 +234,20 @@ export const economyService = {
     try {
       const headers = await getAuthHeaders();
       const claimId = typeof claimIdOrAmount === 'string' ? claimIdOrAmount : reasonOrType;
-      const claimType = (typeof reasonOrType === 'string' && ['achievement', 'daily_mission', 'challenge', 'quest_tier', 'starter_pack', 'level_up'].includes(reasonOrType))
+      const allowedTypes = [
+        'achievement',
+        'daily_mission',
+        'challenge',
+        'quest_tier',
+        'starter_pack',
+        'level_up',
+        'battle_pass',
+        'boss_raid',
+        'guild_challenge',
+        'tournament',
+        'prestige'
+      ];
+      const claimType = (typeof reasonOrType === 'string' && allowedTypes.includes(reasonOrType))
         ? (reasonOrType as RewardClaimType)
         : 'achievement';
 
@@ -274,7 +290,7 @@ export const economyService = {
       }
       
       const idempotencyKey = generateIdempotencyKey(`claim_${claimId}`);
-      const res = await fetch('/api/economy/claim', {
+      const res = await fetchWithTimeout('/api/economy/claim', {
         method: 'POST',
         headers: {
           ...headers,
@@ -284,7 +300,8 @@ export const economyService = {
           claimId,
           claimType,
           idempotencyKey
-        })
+        }),
+        timeoutMs: 8000
       });
       const data = await res.json();
       if (res.ok) {
@@ -317,7 +334,7 @@ export const economyService = {
         if (prof.coins < GACHA_COST) {
           return { success: false, message: 'Saldo koin tidak mencukupi untuk menarik Gacha (50 koin).' };
         }
-        const pool = Object.values(SERVER_SHOP_CATALOG).filter(item => item.active);
+        const pool = Object.values(SERVER_SHOP_CATALOG).filter(item => item.active && item.type !== 'consumable');
         const chosen = pool[Math.floor(Math.random() * pool.length)];
         const remainingCoins = saveLocalCoins(prof.coins - GACHA_COST);
         return {
@@ -328,13 +345,14 @@ export const economyService = {
         };
       }
 
-      const res = await fetch('/api/economy/gacha', {
+      const res = await fetchWithTimeout('/api/economy/gacha', {
         method: 'POST',
         headers: {
           ...headers,
           'X-Idempotency-Key': idempotencyKey
         },
-        body: JSON.stringify({ idempotencyKey })
+        body: JSON.stringify({ idempotencyKey }),
+        timeoutMs: 8000
       });
       const data = await res.json();
       if (res.ok) {
@@ -382,13 +400,14 @@ export const economyService = {
         };
       }
 
-      const res = await fetch('/api/economy/gamble', {
+      const res = await fetchWithTimeout('/api/economy/gamble', {
         method: 'POST',
         headers: {
           ...headers,
           'X-Idempotency-Key': idempotencyKey
         },
-        body: JSON.stringify({ bet, choice, idempotencyKey })
+        body: JSON.stringify({ bet, choice, idempotencyKey }),
+        timeoutMs: 8000
       });
       const data = await res.json();
       if (res.ok) {

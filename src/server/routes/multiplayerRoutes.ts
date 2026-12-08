@@ -24,12 +24,22 @@ export interface MultiplayerRoomState {
 
 const rooms = new Map<string, MultiplayerRoomState>();
 const ROOM_TTL_MS = 1000 * 60 * 30; // 30 minutes
+const MAX_ROOMS = 500;
 
 function pruneExpiredRooms(): void {
   const now = Date.now();
   for (const [code, room] of rooms.entries()) {
     if (now - room.updatedAt > ROOM_TTL_MS) {
       rooms.delete(code);
+    }
+  }
+  if (rooms.size >= MAX_ROOMS) {
+    const excess = rooms.size - MAX_ROOMS + 1;
+    let removed = 0;
+    for (const key of rooms.keys()) {
+      rooms.delete(key);
+      removed++;
+      if (removed >= excess) break;
     }
   }
 }

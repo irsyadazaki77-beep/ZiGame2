@@ -454,6 +454,17 @@ export const GAME_QUALITY_MAP: Record<CanonicalGameId, GameQualityInfo> = {
     ghostModeSupported: false,
     competitiveSupported: true,
     estimatedDuration: 'deep'
+  },
+  'boss-raid': {
+    gameId: 'boss-raid',
+    tier: 'flagship',
+    targetFps: 60,
+    mobileOptimized: true,
+    gamepadOptimized: true,
+    saveStateSupported: false,
+    ghostModeSupported: false,
+    competitiveSupported: true,
+    estimatedDuration: 'standard'
   }
 };
 

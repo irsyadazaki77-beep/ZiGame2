@@ -42,6 +42,17 @@ export interface PlayerProfile {
   socialPrivacy?: SocialPrivacySettings;
   mastery?: Record<string, GameMastery>;
 
+  // ZIGAME 3.0 Prestige, Identity, Guild, Battle Pass & Boss Raid additions
+  prestigeLevel?: number;
+  selectedBanner?: string;
+  unlockedBanners?: string[];
+  rareBadges?: string[];
+  guildId?: string;
+  guildContributedXp?: number;
+  battlePassPremium?: boolean;
+  claimedBattlePassIds?: string[];
+  bossRaidDamage?: number;
+
   settings?: {
     reducedMotion?: boolean;
     disableParticles?: boolean;

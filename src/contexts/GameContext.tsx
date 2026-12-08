@@ -5,14 +5,15 @@ import { usePlayerProfile } from '../hooks/usePlayerProfile';
 import { useGameProgress } from '../hooks/useGameProgress';
 import { useProgressionManager } from '../hooks/useProgressionManager';
 import { useAuth } from './AuthContext';
-import { syncDataToCloud, fetchCloudData, mergeUserData } from '../services/sync';
+import { syncDataToCloud, fetchCloudDataDetailed, mergeUserData, hydrateCloudSyncCache } from '../services/sync';
+import { storageService } from '../services/storageService';
 import { economyService } from '../services/economyService';
 import { INITIAL_GAMES } from '../data/games';
 
 interface GameContextType {
   profile: PlayerProfile;
   setProfile: (p: PlayerProfile) => void;
-  handleUpdateProfile: (updates: Partial<PlayerProfile>) => void;
+  handleUpdateProfile: (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => void;
   games: GameStats[];
   setGames: (g: GameStats[]) => void;
   achievements: Achievement[];
@@ -91,6 +92,20 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
 
   const { user, isFirebaseUser } = useAuth();
   const hydratedCloudUidRef = useRef<string | null>(null);
+  const latestStateRef = useRef({
+    profile,
+    games: gameProgress.games,
+    achievements: gameProgress.achievements,
+    missions: gameProgress.dailyMissions,
+    recentlyPlayed: gameProgress.recentlyPlayed
+  });
+  latestStateRef.current = {
+    profile,
+    games: gameProgress.games,
+    achievements: gameProgress.achievements,
+    missions: gameProgress.dailyMissions,
+    recentlyPlayed: gameProgress.recentlyPlayed
+  };
 
   useEffect(() => {
     if (!isFirebaseUser || !user?.uid) {
@@ -98,15 +113,17 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const activeUid = user.uid;
     let isCancelled = false;
     hydratedCloudUidRef.current = null;
 
     async function syncOnAuth() {
       try {
-        const [cloudData, authoritativeCoins] = await Promise.all([
-          fetchCloudData().catch(err => {
+        const snapshot = latestStateRef.current;
+        const [cloudResult, authoritativeCoins] = await Promise.all([
+          fetchCloudDataDetailed().catch(err => {
             console.error('Failed to fetch cloud data during auth sync:', err);
-            return null;
+            return { status: 'error' as const, data: null };
           }),
           economyService.syncBalance().catch(err => {
             console.error('Failed to sync balance during auth sync:', err);
@@ -116,15 +133,24 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
 
         if (isCancelled) return;
 
+        // If cloud fetch failed due to offline/transient outage, preserve local cached state safely
+        // and never overwrite remote data with an empty starter baseline.
+        if (cloudResult.status === 'error') {
+          if (typeof authoritativeCoins === 'number') {
+            setProfile({
+              ...snapshot.profile,
+              coins: authoritativeCoins
+            });
+          }
+          hydratedCloudUidRef.current = activeUid;
+          return;
+        }
+
+        const cloudData = cloudResult.data;
+
         // Strictly authoritative cloud hydration: local guest coins/scores/inventory never overwrite Firestore
         const authoritativeState = mergeUserData(
-          {
-            profile,
-            games: gameProgress.games,
-            achievements: gameProgress.achievements,
-            missions: gameProgress.dailyMissions,
-            recentlyPlayed: gameProgress.recentlyPlayed
-          },
+          snapshot,
           cloudData || {}
         );
 
@@ -144,18 +170,34 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         }
         gameProgress.setRecentlyPlayed(authoritativeState.recentlyPlayed);
 
-        hydratedCloudUidRef.current = user?.uid || null;
+        const resolvedMissions = authoritativeState.missions.length > 0
+          ? authoritativeState.missions
+          : snapshot.missions;
 
-        if (cloudData) {
+        hydratedCloudUidRef.current = activeUid;
+
+        if (cloudResult.status === 'found' && cloudData) {
+          hydrateCloudSyncCache(
+            activeUid,
+            {
+              profile: nextProfile,
+              games: authoritativeState.games,
+              achievements: authoritativeState.achievements,
+              missions: resolvedMissions,
+              recentlyPlayed: authoritativeState.recentlyPlayed
+            },
+            { markAsSynced: !storageService.hasPendingCloudSync() }
+          );
           showToast('Sinkronisasi Sukses', 'Data profil cloud berhasil dimuat (Server Authoritative).', 'success', '☁️');
-        } else {
-          // Initialize clean cloud record for first-time authenticated user without importing local guest wallet/scores
+        } else if (cloudResult.status === 'not_found') {
+          // Initialize clean cloud record once for verified first-time authenticated user
           await syncDataToCloud(
             nextProfile,
             authoritativeState.games,
             authoritativeState.achievements,
-            gameProgress.dailyMissions,
-            authoritativeState.recentlyPlayed
+            resolvedMissions,
+            authoritativeState.recentlyPlayed,
+            { force: true }
           ).catch(err => {
             console.error('Failed to upload initial cloud baseline:', err);
           });
@@ -177,12 +219,13 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     // Only sync to Firestore after authoritative cloud hydration has completed for the active user
     if (isFirebaseUser && user?.uid && hydratedCloudUidRef.current === user.uid) {
       const timer = setTimeout(() => {
+        const current = latestStateRef.current;
         syncDataToCloud(
-          profile,
-          gameProgress.games,
-          gameProgress.achievements,
-          gameProgress.dailyMissions,
-          gameProgress.recentlyPlayed
+          current.profile,
+          current.games,
+          current.achievements,
+          current.missions,
+          current.recentlyPlayed
         ).catch(err => {
           console.error('Failed to sync user data to cloud:', err);
         });
@@ -198,6 +241,25 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     gameProgress.dailyMissions,
     gameProgress.recentlyPlayed
   ]);
+
+  useEffect(() => {
+    if (!isFirebaseUser || !user?.uid || typeof window === 'undefined') return;
+    const handleOnline = () => {
+      if (hydratedCloudUidRef.current === user.uid && storageService.hasPendingCloudSync()) {
+        const current = latestStateRef.current;
+        syncDataToCloud(
+          current.profile,
+          current.games,
+          current.achievements,
+          current.missions,
+          current.recentlyPlayed,
+          { force: true }
+        ).catch(() => {});
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [isFirebaseUser, user?.uid]);
 
   const {
     games,
@@ -216,7 +278,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
   } = gameProgress;
 
   const handleUpdateProfile = useCallback(
-    (updates: Partial<PlayerProfile>) => {
+    (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => {
       rawUpdateProfile(updates);
     },
     [rawUpdateProfile]

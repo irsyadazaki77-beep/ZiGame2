@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from '../utils/resilience';
+
 export interface MultiplayerParticipant {
   name: string;
   avatar: string;
@@ -21,10 +23,11 @@ class MultiplayerService {
 
   public async createRoom(gameId: string, playerName: string, playerAvatar: string): Promise<MultiplayerRoom> {
     try {
-      const res = await fetch('/api/multiplayer/rooms', {
+      const res = await fetchWithTimeout('/api/multiplayer/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ gameId, playerName, playerAvatar }),
+        timeoutMs: 5000
       });
       if (res.ok) {
         const data = await res.json();
@@ -53,10 +56,11 @@ class MultiplayerService {
   public async joinRoom(code: string, playerName: string, playerAvatar: string): Promise<MultiplayerRoom | null> {
     const cleanCode = code.toUpperCase().trim();
     try {
-      const res = await fetch(`/api/multiplayer/rooms/${encodeURIComponent(cleanCode)}/join`, {
+      const res = await fetchWithTimeout(`/api/multiplayer/rooms/${encodeURIComponent(cleanCode)}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerName, playerAvatar }),
+        timeoutMs: 5000
       });
       if (res.ok) {
         const data = await res.json();
@@ -117,10 +121,11 @@ class MultiplayerService {
     }
 
     try {
-      const res = await fetch(`/api/multiplayer/rooms/${encodeURIComponent(cleanCode)}/sync`, {
+      const res = await fetchWithTimeout(`/api/multiplayer/rooms/${encodeURIComponent(cleanCode)}/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role, score, finished }),
+        timeoutMs: 4000
       });
       if (res.ok) {
         const data = await res.json();

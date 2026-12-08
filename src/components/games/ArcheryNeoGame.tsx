@@ -47,6 +47,8 @@ const _camLook = new THREE.Vector3(0, 2.2, -22);
 const _lookAhead = new THREE.Vector3();
 const _trailDummy = new THREE.Object3D();
 const _lampOffset = new THREE.Vector3(6, 15, 10);
+const _shotDir = new THREE.Vector3();
+const _shotEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 function createTargetFaceTexture(anisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -699,10 +701,9 @@ export default function ArcheryNeoGame({ onGameOver, onScoreUpdate, highScore }:
           arr.trailAcc = 0;
           arr.life = 3.5;
 
-          const dir = new THREE.Vector3(0, 0, -1)
-            .applyEuler(new THREE.Euler(st.aimPitch, st.aimYaw, 0, 'YXZ'))
-            .normalize();
-          arr.vel.copy(dir).multiplyScalar(speed);
+          _shotEuler.set(st.aimPitch, st.aimYaw, 0, 'YXZ');
+          _shotDir.set(0, 0, -1).applyEuler(_shotEuler).normalize();
+          arr.vel.copy(_shotDir).multiplyScalar(speed);
         }
 
         const activeArrows = arrowPool.getActiveItems();

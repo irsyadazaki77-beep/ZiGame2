@@ -126,6 +126,7 @@ export default function CyberSlasherGame({
     };
     setLives(3);
     setCombo(0);
+    stageRef.current?.resetStyleRank();
     startWithCountdown(() => {
       audioController.playClick();
     });
@@ -229,8 +230,38 @@ export default function CyberSlasherGame({
       bladeTrail.reset();
     };
 
+    // Register AA Overdrive Ultimate: Blade Storm Zantetsuken (slices all gems & neutralizes bombs)
+    stage.setOverdriveHandler(() => {
+      const st = stateRef.current;
+      let slicedCount = 0;
+      for (const pool of gemPools) {
+        const items = pool.getActiveItems();
+        for (let i = items.length - 1; i >= 0; i--) {
+          const t = items[i];
+          stage.particles.burst(t.x, t.y, 0, 20, t.color, 9.5);
+          stage.debris.spawn(t.x, t.y, 0, 10, t.color, 8.5);
+          stage.triggerShockwave(t.x, t.y, 0, t.color, 3.2, 0.38);
+          pool.release(i);
+          slicedCount++;
+        }
+      }
+      // Safely defuse active mines
+      const activeBombs = bombPool.getActiveItems();
+      for (let i = activeBombs.length - 1; i >= 0; i--) {
+        const b = activeBombs[i];
+        stage.particles.burst(b.x, b.y, 0, 14, 0x38bdf8, 6);
+        bombPool.release(i);
+      }
+      st.combo += slicedCount;
+      st.comboTimer = 2.4;
+      setCombo(st.combo);
+      const bonus = 160 + slicedCount * 45;
+      addScore(bonus);
+      stage.spawnFloatingText(`ZANTETSUKEN +${bonus}!`, 0, 3.3, 0, '#fde047', { scale: 1.45 });
+    });
+
     const slashAt = (wx: number, wy: number) => {
-      if (gameStateRef.current !== 'playing') return;
+      if (gameStateRef.current !== 'playing' || stage.isPhotoModeActive()) return;
       const st = stateRef.current;
       st.pointerWorldX = wx;
       st.pointerWorldY = wy;
@@ -247,12 +278,10 @@ export default function CyberSlasherGame({
             pool.release(i);
 
             if (t.isBomb) {
-              stage.particles.burst(t.x, t.y, 0, 42, 0xef4444, 11);
-              stage.triggerShockwave(t.x, t.y, 0, 0xef4444, 5.5, 0.45);
+              stage.triggerFinisherSlowMo(t.x, t.y, 0, 0xef4444);
               stage.spawnFloatingText('BOOM!', t.x, t.y + 0.5, 0, '#ef4444', { scale: 1.4 });
-              stage.triggerTrauma(0.85);
               gameFx.triggerImpact('damage');
-              audioController.playExplosion();
+              audioController.playSpatialSfx('explosion', t.x / 6, 0.85);
               audioController.playGameOver();
               triggerGameOver(scoreRef.current);
               return;
@@ -260,11 +289,26 @@ export default function CyberSlasherGame({
               st.combo += 1;
               st.comboTimer = 1.6;
               setCombo(st.combo);
+              const styleSnap = stage.registerStyleAction(
+                70 + Math.min(80, st.combo * 8),
+                12,
+                st.combo >= 5 ? `BLADE CHAIN x${st.combo}` : 'CRYSTAL SLICE'
+              );
               const mult = Math.min(4, 1 + Math.floor(st.combo / 4));
-              const earned = t.points * mult;
+              const earned = Math.round(t.points * mult * styleSnap.multiplier);
               addScore(earned);
               stage.particles.burst(t.x, t.y, 0, 22, t.color, 8.5);
-              stage.triggerShockwave(t.x, t.y, 0, t.color, 2.8, 0.34);
+              stage.triggerImpactJuice({
+                x: t.x,
+                y: t.y,
+                z: 0,
+                colorHex: t.color,
+                hitStopSec: 0.03,
+                trauma: 0.22,
+                chromatic: st.combo >= 5 ? 0.5 : 0.25,
+                shockwaveRadius: 2.8,
+                debrisCount: 12,
+              });
               stage.spawnFloatingText(
                 st.combo >= 3 ? `COMBO x${st.combo}! +${earned}` : `SLICE! +${earned}`,
                 t.x,
@@ -273,15 +317,17 @@ export default function CyberSlasherGame({
                 st.combo >= 3 ? '#facc15' : t.color,
                 { scale: st.combo >= 3 ? 1.15 : 0.95 }
               );
-              stage.triggerTrauma(0.2);
-              if (st.combo % 5 === 0) {
+              if (st.combo % 10 === 0) {
+                stage.triggerFinisherSlowMo(t.x, t.y, 0, 0xfde047);
+                gameFx.triggerImpact('combo');
+                audioController.playSpatialSfx('combo', t.x / 6, 1.3);
+              } else if (st.combo % 5 === 0) {
                 stage.triggerSlowMo(0.4, 0.2);
                 stage.kickFov(3.5);
                 gameFx.triggerImpact('combo');
-                audioController.playCombo(st.combo);
+                audioController.playSpatialSfx('combo', t.x / 6, 1.15);
               } else {
-                stage.triggerSlowMo(0.35, 0.06);
-                audioController.playScore();
+                audioController.playSpatialSfx('score', t.x / 6, 1.0 + Math.min(0.4, st.combo * 0.03));
               }
             }
           }
@@ -333,6 +379,7 @@ export default function CyberSlasherGame({
     container.addEventListener('pointerdown', onPointerMove);
 
     stage.startLoop((dt) => {
+      if (dt <= 0) return;
       bladeTip.rotation.y += dt * 8;
       bladeTip.rotation.x += dt * 5;
       bladeTrail.update(dt);

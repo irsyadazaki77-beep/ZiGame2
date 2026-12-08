@@ -10,7 +10,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  buildCyberActionHero3D
+  buildCyberActionHero3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { disposeObject3D } from '../../utils/threeCleanup';
 import { ShieldAlert, Terminal, KeyRound } from 'lucide-react';
@@ -50,6 +51,7 @@ function buildSecurityGuard3D(): THREE.Group {
     depthWrite: false
   });
   const visionCone = new THREE.Mesh(coneGeo, coneMat);
+  visionCone.name = 'visionCone';
   visionCone.position.set(0, 0.65, 0.2);
   g.add(visionCone);
 
@@ -117,7 +119,8 @@ export default function NeonHeistGame({
     floor: 1,
     hacked: 0,
     required: 3,
-    speed: 6.8
+    speed: 6.8,
+    empCloakTimer: 0
   });
 
   const dirsRef = useRef({ left: false, right: false, up: false, down: false });
@@ -125,6 +128,7 @@ export default function NeonHeistGame({
   const guardsRef = useRef<Guard3D[]>([]);
   const terminalsRef = useRef<DataTerminal3D[]>([]);
   const buildFloorRef = useRef<(fl: number) => void>(() => {});
+  const agentTrailRef = useRef<MotionRibbonPool3D | null>(null);
 
   const handleStart = useCallback(() => {
     heistRef.current = {
@@ -133,11 +137,14 @@ export default function NeonHeistGame({
       floor: 1,
       hacked: 0,
       required: 3,
-      speed: 6.8
+      speed: 6.8,
+      empCloakTimer: 0
     };
     setFloorLevel(1);
     setHackedCount(0);
     setTotalTerminals(3);
+    stageRef.current?.resetStyleRank();
+    agentTrailRef.current?.reset();
     buildFloorRef.current(1);
     startWithCountdown();
   }, [startWithCountdown]);
@@ -207,6 +214,35 @@ export default function NeonHeistGame({
     const agent = buildCyberActionHero3D(0x06b6d4, 0x10b981);
     agent.group.position.set(0, 0, 6.5);
     stage.scene.add(agent.group);
+
+    const agentTrail = new MotionRibbonPool3D(stage.scene, {
+      segments: 20,
+      radius: 0.14,
+      decayRate: 3.4,
+      color: 0x06b6d4
+    });
+    agentTrailRef.current = agentTrail;
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const hs = heistRef.current;
+      hs.empCloakTimer = 6.0;
+      addScore(150);
+      stage.particles.burst(hs.x, 0.8, hs.z, 38, 0x22d3ee, 9.5);
+      stage.triggerImpactJuice({
+        x: hs.x,
+        y: 0.6,
+        z: hs.z,
+        colorHex: 0x22d3ee,
+        debrisCount: 16,
+        trauma: 0.45,
+        hitStopSec: 0.055,
+        fovKick: 5.5,
+        shockwaveRadius: 7.5
+      });
+      stage.spawnFloatingText('EMP BLACKOUT CLOAK! +150', hs.x, 2.0, hs.z, '#22d3ee', { scale: 1.35 });
+      audioController.playSpatialSfx('powerup', hs.x / 7, 1.15);
+    });
 
     // Extraction Portal Ring at North End (z = -6.8)
     const portalGroup = new THREE.Group();
@@ -278,10 +314,11 @@ export default function NeonHeistGame({
     buildFloorRef.current(1);
 
     const onPointerDown = (e: PointerEvent) => {
+      if (stage.isPhotoModeActive()) return;
       dragMoveRef.current = { active: true, startX: e.clientX, startY: e.clientY, mx: 0, mz: 0 };
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragMoveRef.current.active) return;
+      if (!dragMoveRef.current.active || stage.isPhotoModeActive()) return;
       const dx = e.clientX - dragMoveRef.current.startX;
       const dy = e.clientY - dragMoveRef.current.startY;
       if (Math.hypot(dx, dy) > 10) {
@@ -301,11 +338,16 @@ export default function NeonHeistGame({
     container.addEventListener('pointercancel', onPointerUp);
 
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       portalRing.rotation.z = elapsed * 2;
+      agentTrail.update(dt);
       if (gameStateRef.current !== 'playing') return;
 
       const hs = heistRef.current;
       const dirs = dirsRef.current;
+      if (hs.empCloakTimer > 0) {
+        hs.empCloakTimer = Math.max(0, hs.empCloakTimer - dt);
+      }
 
       let mx = dragMoveRef.current.active ? dragMoveRef.current.mx : 0;
       let mz = dragMoveRef.current.active ? dragMoveRef.current.mz : 0;
@@ -314,16 +356,19 @@ export default function NeonHeistGame({
       if (dirs.up) mz -= 1;
       if (dirs.down) mz += 1;
 
+      const moveSpeed = hs.empCloakTimer > 0 ? hs.speed * 1.3 : hs.speed;
       if (Math.hypot(mx, mz) > 0.05) {
         const len = Math.hypot(mx, mz);
         mx /= len;
         mz /= len;
-        hs.x = THREE.MathUtils.clamp(hs.x + mx * hs.speed * dt, -7.2, 7.2);
-        hs.z = THREE.MathUtils.clamp(hs.z + mz * hs.speed * dt, -7.2, 7.2);
+        hs.x = THREE.MathUtils.clamp(hs.x + mx * moveSpeed * dt, -7.2, 7.2);
+        hs.z = THREE.MathUtils.clamp(hs.z + mz * moveSpeed * dt, -7.2, 7.2);
         agent.group.rotation.y = Math.atan2(mx, mz);
         const swing = Math.sin(elapsed * 14) * 0.45;
         agent.legL.rotation.x = swing;
         agent.legR.rotation.x = -swing;
+        agentTrail.setColor(hs.empCloakTimer > 0 ? 0x10b981 : 0x06b6d4);
+        agentTrail.pushPoint(hs.x, 0.55, hs.z);
       }
 
       agent.group.position.set(hs.x, 0, hs.z);
@@ -339,29 +384,63 @@ export default function NeonHeistGame({
           (holo.material as THREE.MeshStandardMaterial).emissive.setHex(0x10b981);
           hs.hacked += 1;
           setHackedCount(hs.hacked);
-          addScore(50);
-          audioController.playScore();
-          stage.particles.burst(t.x, 1.2, t.z, 22, 0x10b981, 6.5);
-          stage.spawnFloatingText('HACKED +50!', t.x, 1.85, t.z, '#10b981', { scale: 1.15 });
+          const styleSnap = stage.registerStyleAction(120, 22, 'TERMINAL HACKED');
+          const earned = Math.round(50 * styleSnap.multiplier);
+          addScore(earned);
+          audioController.playSpatialSfx('score', t.x / 7, 1.05);
+          stage.particles.burst(t.x, 1.2, t.z, 24, 0x10b981, 6.5);
+          stage.triggerImpactJuice({
+            x: t.x,
+            y: 1.1,
+            z: t.z,
+            colorHex: 0x10b981,
+            debrisCount: 10,
+            trauma: 0.24,
+            hitStopSec: 0.03,
+            shockwaveRadius: 2.6
+          });
+          stage.spawnFloatingText(`HACKED +${earned}!`, t.x, 1.85, t.z, '#10b981', { scale: 1.15 });
         }
       }
 
       // Check Extraction Portal
       if (hs.hacked >= hs.required && Math.hypot(hs.x - 0, hs.z - -6.8) < 1.35) {
-        addScore(150);
+        const styleSnap = stage.registerStyleAction(260, 35, 'VAULT EXTRACTED');
+        const bonus = Math.round(150 * styleSnap.multiplier);
+        addScore(bonus);
         hs.floor += 1;
         setFloorLevel(hs.floor);
         audioController.playLevelUp();
-        stage.particles.burst(0, 1.0, -6.8, 36, 0x22d3ee, 9);
-        stage.spawnFloatingText(`FLOOR ${hs.floor - 1} CLEARED! +150`, 0, 1.9, -6.8, '#22d3ee', { scale: 1.35 });
-        stage.kickFov(5);
+        audioController.playSpatialSfx('powerup', 0, 1.2);
+        stage.particles.burst(0, 1.0, -6.8, 40, 0x22d3ee, 9);
+        stage.triggerImpactJuice({
+          x: 0,
+          y: 1.0,
+          z: -6.8,
+          colorHex: 0x22d3ee,
+          debrisCount: 18,
+          trauma: 0.42,
+          fovKick: 6,
+          shockwaveRadius: 5.2
+        });
+        stage.triggerFinisherSlowMo(0.4, 0.35);
+        stage.spawnFloatingText(`FLOOR ${hs.floor - 1} CLEARED! +${bonus}`, 0, 1.9, -6.8, '#22d3ee', { scale: 1.35 });
+        agentTrail.reset();
         buildFloorRef.current(hs.floor);
         return;
       }
 
       // Update Patrolling Guards & 3D Vision Cone Detection
+      const cloaked = hs.empCloakTimer > 0;
       for (const g of guardsRef.current) {
-        g.x += g.dirX * g.speed * dt;
+        const coneMesh = g.group.getObjectByName('visionCone') as THREE.Mesh | undefined;
+        if (coneMesh) {
+          const cMat = coneMesh.material as THREE.MeshBasicMaterial;
+          cMat.color.setHex(cloaked ? 0x38bdf8 : 0xef4444);
+          cMat.opacity = cloaked ? 0.06 : 0.22;
+        }
+        const patrolStep = cloaked ? g.speed * 0.12 : g.speed;
+        g.x += g.dirX * patrolStep * dt;
         if (g.x > g.patrolMaxX) {
           g.x = g.patrolMaxX;
           g.dirX = -1;
@@ -372,15 +451,27 @@ export default function NeonHeistGame({
         g.group.position.set(g.x, 0, g.z);
         g.group.rotation.y = g.dirX > 0 ? Math.PI / 2 : -Math.PI / 2;
 
+        if (cloaked) continue;
+
         // Check proximity or vision cone
         const dx = hs.x - g.x;
         const dz = hs.z - g.z;
         const dist = Math.hypot(dx, dz);
         const inFront = dx * g.dirX > 0.2 && Math.abs(dz) < 1.35 && dist < 3.85;
         if (dist < 0.85 || inFront) {
-          stage.particles.burst(hs.x, 0.9, hs.z, 35, 0xef4444, 9.5);
-          stage.triggerTrauma(0.75);
-          audioController.playExplosion();
+          stage.particles.burst(hs.x, 0.9, hs.z, 38, 0xef4444, 9.5);
+          stage.triggerImpactJuice({
+            x: hs.x,
+            y: 0.9,
+            z: hs.z,
+            colorHex: 0xef4444,
+            debrisCount: 16,
+            trauma: 0.78,
+            hitStopSec: 0.06,
+            shockwaveRadius: 4.5
+          });
+          stage.triggerFinisherSlowMo(0.42, 0.25);
+          audioController.playSpatialSfx('explosion', hs.x / 7, 0.9);
           audioController.playGameOver();
           triggerGameOver(scoreRef.current);
           return;
@@ -393,6 +484,7 @@ export default function NeonHeistGame({
       container.removeEventListener('pointermove', onPointerMove);
       container.removeEventListener('pointerup', onPointerUp);
       container.removeEventListener('pointercancel', onPointerUp);
+      agentTrailRef.current = null;
       stage.dispose();
       stageRef.current = null;
     };

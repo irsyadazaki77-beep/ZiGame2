@@ -9,7 +9,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { Lock, Unlock, Zap } from 'lucide-react';
 
@@ -53,52 +54,109 @@ export default function LockBreakerGame({
     pinsRemaining: 3,
     vault: 1
   });
+  const needleTrailRef = useRef<MotionRibbonPool3D | null>(null);
+
+  const crackActivePin = useCallback((isOverdrive = false) => {
+    const st = lockRef.current;
+    const stage = stageRef.current;
+    st.dir *= -1;
+    st.pinsRemaining -= 1;
+
+    const styleSnap = stage?.registerStyleAction(
+      isOverdrive ? 180 : 105,
+      isOverdrive ? 0 : 20,
+      isOverdrive ? 'QUANTUM CRACK' : 'PIN CRACKED'
+    );
+    const mult = styleSnap?.multiplier ?? 1;
+    const earned = Math.round((isOverdrive ? 80 : 30 * st.vault) * mult);
+    addScore(earned);
+
+    const tx = Math.cos(st.targetAngle) * 3.1;
+    const tz = Math.sin(st.targetAngle) * 3.1;
+    audioController.playSpatialSfx(isOverdrive ? 'powerup' : 'score', tx / 4, 1 + st.vault * 0.04);
+    stage?.particles.burst(tx, 0.7, tz, isOverdrive ? 36 : 24, isOverdrive ? 0x22d3ee : 0xf59e0b, 7.5);
+    stage?.triggerImpactJuice({
+      x: tx,
+      y: 0.7,
+      z: tz,
+      colorHex: isOverdrive ? 0x22d3ee : 0xf59e0b,
+      debrisCount: isOverdrive ? 18 : 10,
+      trauma: isOverdrive ? 0.42 : 0.25,
+      hitStopSec: isOverdrive ? 0.05 : 0.025,
+      fovKick: isOverdrive ? 4.5 : 1.8,
+      shockwaveRadius: isOverdrive ? 4.2 : 2.5
+    });
+    stage?.spawnFloatingText(
+      isOverdrive ? `QUANTUM CRACK +${earned}` : `CLICK +${earned}`,
+      tx,
+      1.45,
+      tz,
+      isOverdrive ? '#22d3ee' : '#facc15',
+      { scale: isOverdrive ? 1.3 : 1.1 }
+    );
+
+    if (st.pinsRemaining <= 0) {
+      st.vault += 1;
+      st.pinsRemaining = 2 + st.vault;
+      st.speed = Math.min(5.2, 2.3 + st.vault * 0.25);
+      setVaultLevel(st.vault);
+      const vaultSnap = stage?.registerStyleAction(240, 32, 'VAULT BREACHED');
+      const vaultBonus = Math.round(100 * (vaultSnap?.multiplier ?? 1));
+      addScore(vaultBonus);
+      stage?.particles.burst(0, 0.8, 0, 44, 0x22d3ee, 9.5);
+      stage?.triggerImpactJuice({
+        x: 0,
+        y: 0.6,
+        z: 0,
+        colorHex: 0x22d3ee,
+        debrisCount: 20,
+        trauma: 0.48,
+        fovKick: 6,
+        shockwaveRadius: 5.2
+      });
+      stage?.triggerFinisherSlowMo(0.4, 0.32);
+      stage?.spawnFloatingText(`VAULT ${st.vault - 1} OPEN! +${vaultBonus}`, 0, 1.85, 0, '#22d3ee', { scale: 1.35 });
+      audioController.playLevelUp();
+      audioController.playSpatialSfx('powerup', 0, 1.2);
+    }
+    setPinsLeft(st.pinsRemaining);
+    st.targetAngle = (st.needleAngle + Math.PI * (0.45 + Math.random() * 1.1)) % (Math.PI * 2);
+  }, [addScore]);
+
+  const crackActivePinRef = useRef(crackActivePin);
+  useEffect(() => {
+    crackActivePinRef.current = crackActivePin;
+  }, [crackActivePin]);
 
   const attemptStrike = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
-    const st = lockRef.current;
     const stage = stageRef.current;
+    if (stage?.isPhotoModeActive()) return;
+    const st = lockRef.current;
 
     let diff = Math.abs(st.needleAngle - st.targetAngle) % (Math.PI * 2);
     if (diff > Math.PI) diff = Math.PI * 2 - diff;
 
     if (diff < 0.34) {
-      st.dir *= -1;
-      st.pinsRemaining -= 1;
-      const earned = 30 * st.vault;
-      addScore(earned);
-      audioController.playScore();
-
-      const tx = Math.cos(st.targetAngle) * 3.1;
-      const tz = Math.sin(st.targetAngle) * 3.1;
-      stage?.particles.burst(tx, 0.7, tz, 24, 0xf59e0b, 7.5);
-      stage?.triggerShockwave(tx, 0.08, tz, 0xf59e0b, 2.4, 0.36);
-      stage?.spawnFloatingText(`CLICK +${earned}`, tx, 1.45, tz, '#facc15', { scale: 1.1 });
-      stage?.triggerTrauma(0.24);
-
-      if (st.pinsRemaining <= 0) {
-        st.vault += 1;
-        st.pinsRemaining = 2 + st.vault;
-        st.speed = Math.min(5.2, 2.3 + st.vault * 0.25);
-        setVaultLevel(st.vault);
-        addScore(100);
-        stage?.triggerShockwave(0, 0.08, 0, 0x22d3ee, 4.8, 0.5);
-        stage?.spawnFloatingText(`VAULT ${st.vault - 1} OPEN! +100`, 0, 1.85, 0, '#22d3ee', { scale: 1.35 });
-        stage?.kickFov(5);
-        audioController.playLevelUp();
-        audioController.playPowerup();
-      }
-      setPinsLeft(st.pinsRemaining);
-      st.targetAngle = (st.needleAngle + Math.PI * (0.45 + Math.random() * 1.1)) % (Math.PI * 2);
+      crackActivePin(false);
     } else {
-      stage?.particles.burst(0, 0.8, 0, 36, 0xef4444, 9.5);
-      stage?.triggerShockwave(0, 0.08, 0, 0xef4444, 4.5, 0.48);
-      stage?.triggerTrauma(0.75);
-      audioController.playExplosion();
+      stage?.particles.burst(0, 0.8, 0, 38, 0xef4444, 9.5);
+      stage?.triggerImpactJuice({
+        x: 0,
+        y: 0.8,
+        z: 0,
+        colorHex: 0xef4444,
+        debrisCount: 16,
+        trauma: 0.78,
+        hitStopSec: 0.06,
+        shockwaveRadius: 4.6
+      });
+      stage?.triggerFinisherSlowMo(0.42, 0.25);
+      audioController.playSpatialSfx('explosion', 0, 0.9);
       audioController.playGameOver();
       triggerGameOver(scoreRef.current);
     }
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [crackActivePin, scoreRef, triggerGameOver]);
 
   const handleStart = useCallback(() => {
     lockRef.current = {
@@ -111,6 +169,8 @@ export default function LockBreakerGame({
     };
     setVaultLevel(1);
     setPinsLeft(3);
+    stageRef.current?.resetStyleRank();
+    needleTrailRef.current?.reset();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -235,8 +295,23 @@ export default function LockBreakerGame({
     );
     stage.scene.add(needleMesh);
 
+    const needleTrail = new MotionRibbonPool3D(stage.scene, {
+      segments: 22,
+      radius: 0.11,
+      decayRate: 4.0,
+      color: 0x22d3ee
+    });
+    needleTrailRef.current = needleTrail;
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      crackActivePinRef.current(true);
+    });
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       innerRing.rotation.z = elapsed * 0.85;
+      needleTrail.update(dt);
       if (gameStateRef.current !== 'playing') return;
 
       const st = lockRef.current;
@@ -246,6 +321,7 @@ export default function LockBreakerGame({
       const nz = Math.sin(st.needleAngle) * 3.1;
       needleMesh.position.set(nx, 0.65, nz);
       needleMesh.rotation.y = -st.needleAngle;
+      needleTrail.pushPoint(nx, 0.65, nz);
 
       const tx = Math.cos(st.targetAngle) * 3.1;
       const tz = Math.sin(st.targetAngle) * 3.1;
@@ -254,6 +330,7 @@ export default function LockBreakerGame({
     });
 
     return () => {
+      needleTrailRef.current = null;
       stage.dispose();
       stageRef.current = null;
     };

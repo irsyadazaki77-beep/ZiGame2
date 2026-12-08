@@ -15,7 +15,8 @@ import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
 import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
-import { Eye, Zap, Clock, ArrowUp, ArrowDown, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Eye, Zap, Clock, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
+import { ugcLevelService, UgcTileType } from '../../services/ugcLevelService';
 
 interface GameProps {
   onGameOver: (score: number) => void;
@@ -37,6 +38,39 @@ const _camSmoothPos = new THREE.Vector3(0, 9.5, 7.5);
 const _camLookAt = new THREE.Vector3(0, 0, 0);
 const _dummy = new THREE.Object3D();
 const _lampOffset = new THREE.Vector3(8, 16, 10);
+
+function buildUgcMazeGrid(tiles: UgcTileType[], gridSize = 8): MazeCell[][] {
+  const size = gridSize + 2; // Surround with outer perimeter walls
+  const grid: MazeCell[][] = Array.from({ length: size }, () => Array(size).fill('wall'));
+  let goalSet = false;
+
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
+      const t = tiles[r * gridSize + c] ?? 0;
+      const gr = r + 1;
+      const gc = c + 1;
+      if (t === 1) grid[gr][gc] = 'wall';
+      else if (t === 2) grid[gr][gc] = 'orb';
+      else if (t === 3) grid[gr][gc] = 'phase';
+      else if (t === 4) {
+        grid[gr][gc] = 'goal';
+        goalSet = true;
+      } else {
+        grid[gr][gc] = 'path';
+      }
+    }
+  }
+
+  grid[1][1] = 'start';
+  grid[1][2] = grid[1][2] === 'wall' ? 'path' : grid[1][2];
+  grid[2][1] = grid[2][1] === 'wall' ? 'path' : grid[2][1];
+  if (!goalSet) {
+    grid[size - 2][size - 2] = 'goal';
+    grid[size - 2][size - 3] = 'path';
+    grid[size - 3][size - 2] = 'path';
+  }
+  return grid;
+}
 
 function buildExplorerDrone(isSoftwareGl: boolean): {
   group: THREE.Group;
@@ -215,6 +249,8 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
   const [cameraPreset, setCameraPreset] = useState<CameraPreset3D>('chase');
   const [quality, setQuality] = useState<QualityLevel3D>('ultra');
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [ugcTitle, setUgcTitle] = useState<string | null>(null);
+  const ugcTilesRef = useRef<UgcTileType[] | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<ThreeStageController | null>(null);
@@ -280,8 +316,9 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
   }, []);
 
   const setupLevel = useCallback((lvl: number) => {
-    const size = Math.min(13, 7 + Math.floor((lvl - 1) / 2) * 2);
-    const newGrid = generateSolvableMaze(size);
+    const customTiles = ugcTilesRef.current;
+    const size = customTiles ? 10 : Math.min(13, 7 + Math.floor((lvl - 1) / 2) * 2);
+    const newGrid = customTiles ? buildUgcMazeGrid(customTiles, 8) : generateSolvableMaze(size);
     const half = (size - 1) / 2;
     mazeStateRef.current = {
       size,
@@ -298,6 +335,39 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
       fxQueue: mazeStateRef.current.fxQueue
     };
   }, []);
+
+  const toggleUgcArena = useCallback(() => {
+    if (ugcTilesRef.current) {
+      ugcTilesRef.current = null;
+      setUgcTitle(null);
+      setupLevel(levelRef.current);
+      showBanner('LABIRIN PROSEDURAL STANDAR AKTIF');
+      return;
+    }
+    const saved = ugcLevelService.getSavedLevels();
+    const candidate = saved.find((l) => l.gameId === 'maze-runner') || saved[0];
+    if (candidate) {
+      ugcTilesRef.current = candidate.tiles;
+      setUgcTitle(candidate.title);
+      setupLevel(levelRef.current);
+      audioController.playPowerup();
+      showBanner(`PETA UGC DIMUAT: ${candidate.title.toUpperCase()}`);
+    }
+  }, [setupLevel, showBanner]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ugcParam = params.get('ugc');
+    if (!ugcParam) return;
+    const saved = ugcLevelService.getSavedLevels();
+    const matched = saved.find((l) => l.id === ugcParam) || ugcLevelService.decodeLevelCode(ugcParam);
+    if (matched) {
+      ugcTilesRef.current = matched.tiles;
+      setUgcTitle(matched.title);
+      setupLevel(1);
+    }
+  }, [setupLevel]);
 
   const startNewGame = useCallback(() => {
     updateScore(0);
@@ -356,6 +426,7 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
       }
 
       const cell = st.grid[nr][nc];
+      const cellPan = Math.max(-0.9, Math.min(0.9, (nc - half) / Math.max(3, half)));
 
       if (cell === 'wall') {
         if (phaseActiveRef.current && phaseChargesRef.current > 0) {
@@ -368,18 +439,19 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
           st.playerC = nc;
           st.rebuildRequested = true;
           st.fxQueue.push({ type: 'break', x: nc - half, z: nr - half });
-          audioController.playExplosion();
+          audioController.playSpatialSfx('explosion', cellPan, 0.92);
           screenShake.trigger('medium');
           haptics.trigger('medium');
           addScore(40 * comboRef.current);
           showBanner('DINDING DITEMBUS! +40');
         } else {
-          audioController.playHit();
+          audioController.playSpatialSfx('hit', cellPan, 0.82);
           screenShake.trigger('light');
           haptics.trigger('light');
           st.fxQueue.push({ type: 'bump', x: nc - half, z: nr - half });
           comboRef.current = 1;
           setCombo(1);
+          audioController.syncIntensityFromGameplay(0, timeLeftRef.current <= 12);
         }
         return;
       }
@@ -392,9 +464,10 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
         st.grid[nr][nc] = 'path';
         st.rebuildRequested = true;
         st.fxQueue.push({ type: 'orb', x: nc - half, z: nr - half });
-        audioController.playPowerup();
+        audioController.playSpatialSfx('powerup', cellPan, 1.15);
         comboRef.current = Math.min(8, comboRef.current + 1);
         setCombo(comboRef.current);
+        audioController.syncIntensityFromGameplay(comboRef.current, timeLeftRef.current <= 12);
         const pts = 50 * comboRef.current;
         addScore(pts, { x: nc - half, y: 1.45, z: nr - half, text: `+${pts} ORB!`, color: '#facc15', scale: 1.15 });
         timeLeftRef.current = Math.min(60, timeLeftRef.current + 6);
@@ -406,12 +479,13 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
         st.grid[nr][nc] = 'path';
         st.rebuildRequested = true;
         st.fxQueue.push({ type: 'phase', x: nc - half, z: nr - half });
-        audioController.playLevelUp();
+        audioController.playSpatialSfx('powerup', cellPan, 1.28);
         phaseChargesRef.current = Math.min(3, phaseChargesRef.current + 1);
         setPhaseCharges(phaseChargesRef.current);
         addScore(35 * comboRef.current, { x: nc - half, y: 1.45, z: nr - half, text: 'PHASE +1!', color: '#22d3ee', scale: 1.15 });
         showBanner('PHASE CHARGE DITEMUKAN!');
       } else if (cell === 'goal') {
+        audioController.playSpatialSfx('combo', cellPan, 1.2);
         audioController.playWin();
         screenShake.trigger('medium');
         haptics.trigger('success');
@@ -427,6 +501,7 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
         const nextSec = Math.ceil(timeLeftRef.current);
         lastTimeShownRef.current = nextSec;
         setTimeLeft(nextSec);
+        audioController.syncIntensityFromGameplay(comboRef.current, nextLvl >= 4);
         showBanner(`SEKTOR ${nextLvl - 1} SELESAI! +${clearBonus}`);
         setupLevel(nextLvl);
       }
@@ -692,18 +767,42 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
         const fx = st.fxQueue.shift()!;
         if (fx.type === 'bump') {
           stage.cameraRig.addTrauma(0.28);
+          stage.triggerChromaticPulse(0.28);
           stage.particles.burst(fx.x, 0.45, fx.z, 8, 0xf43f5e, 4.5);
         } else if (fx.type === 'break') {
-          stage.cameraRig.addTrauma(0.55);
+          stage.triggerImpactJuice({
+            x: fx.x,
+            y: 0.5,
+            z: fx.z,
+            colorHex: 0xec4899,
+            hitStopSec: 0.048,
+            trauma: 0.55,
+            chromatic: 0.72,
+            fovKick: 3.5,
+            shockwaveRadius: 3.8
+          });
           stage.particles.burst(fx.x, 0.5, fx.z, 26, 0xec4899, 8.5);
         } else if (fx.type === 'orb') {
+          stage.triggerShockwave(fx.x, 0.12, fx.z, 0xfacc15, 2.8, 0.38);
+          stage.triggerChromaticPulse(0.26);
           stage.particles.burst(fx.x, 0.5, fx.z, 18, 0xfacc15, 6);
         } else if (fx.type === 'phase') {
+          stage.triggerShockwave(fx.x, 0.12, fx.z, 0xec4899, 2.8, 0.38);
+          stage.triggerChromaticPulse(0.32);
           stage.particles.burst(fx.x, 0.5, fx.z, 18, 0xec4899, 6);
         } else if (fx.type === 'goal') {
-          stage.cameraRig.addTrauma(0.42);
+          stage.triggerImpactJuice({
+            x: fx.x,
+            y: 0.55,
+            z: fx.z,
+            colorHex: 0xa855f7,
+            hitStopSec: 0.055,
+            trauma: 0.45,
+            chromatic: 0.75,
+            fovKick: 6,
+            shockwaveRadius: 5.8
+          });
           stage.particles.burst(fx.x, 0.6, fx.z, 32, 0xa855f7, 9);
-          stage.cameraRig.kickFov(6);
         }
       }
 
@@ -878,20 +977,34 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
         onCycleQuality={cycleQuality}
         presetLabels={{ chase: 'Chase', isometric: 'Isometric', diorama: 'Overhead' }}
         extraControls={
-          <button
-            onClick={activatePhaseMode}
-            disabled={phaseCharges <= 0 || phaseActive}
-            className={`px-3 min-h-[36px] py-1 rounded-lg font-mono font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              phaseActive
-                ? 'bg-pink-500 text-white'
-                : phaseCharges > 0
-                ? 'bg-slate-900 hover:bg-slate-800 text-pink-400 border border-pink-500/40'
-                : 'bg-slate-900/50 text-slate-600 cursor-not-allowed'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Phase ({phaseCharges})</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={activatePhaseMode}
+              disabled={phaseCharges <= 0 || phaseActive}
+              className={`px-3 min-h-[36px] py-1 rounded-lg font-mono font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                phaseActive
+                  ? 'bg-pink-500 text-white'
+                  : phaseCharges > 0
+                  ? 'bg-slate-900 hover:bg-slate-800 text-pink-400 border border-pink-500/40'
+                  : 'bg-slate-900/50 text-slate-600 cursor-not-allowed'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Phase ({phaseCharges})</span>
+            </button>
+            <button
+              onClick={toggleUgcArena}
+              className={`px-2.5 min-h-[36px] py-1 rounded-lg font-mono font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                ugcTitle
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10'
+              }`}
+              title={ugcTitle ? `Aktif: ${ugcTitle} (Klik untuk kembali standar)` : 'Muat Labirin Kustom UGC 8x8'}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{ugcTitle ? `UGC: ${ugcTitle.slice(0, 12)}` : 'Muat UGC'}</span>
+            </button>
+          </div>
         }
       />
 

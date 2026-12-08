@@ -150,6 +150,36 @@ export class AudioController implements IAudioController {
   public setBgmIntensity(intensity: BgmIntensity): void {
     audio.setBgmIntensity(intensity);
   }
+
+  public syncIntensityFromGameplay(combo: number, isBossOrCritical = false): BgmIntensity {
+    return audio.syncIntensityFromGameplay(combo, isBossOrCritical);
+  }
+
+  public playSpatialSfx(
+    kind:
+      | 'hit'
+      | 'laser'
+      | 'explosion'
+      | 'powerup'
+      | 'combo'
+      | 'capture'
+      | 'score'
+      | 'bounce'
+      | 'click'
+      | 'jump',
+    panNormalized = 0,
+    pitchScale = 1.0
+  ): void {
+    audio.playSpatialSfx(kind, panNormalized, pitchScale);
+  }
+
+  public isSpatialAudioEnabled(): boolean {
+    return audio.isSpatialAudioEnabled();
+  }
+
+  public setSpatialAudioEnabled(enabled: boolean): void {
+    audio.setSpatialAudioEnabled(enabled);
+  }
 }
 
 export const audioController = new AudioController();

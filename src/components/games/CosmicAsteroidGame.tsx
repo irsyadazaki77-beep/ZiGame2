@@ -11,7 +11,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  buildStarfighter3D
+  buildStarfighter3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { Flame, Compass, Sparkles } from 'lucide-react';
 
@@ -141,6 +142,7 @@ export default function CosmicAsteroidGame({
     };
     setLives(3);
     setSector(1);
+    stageRef.current?.resetStyleRank();
     spawnSectorRef.current(1);
     startWithCountdown();
   }, [startWithCountdown]);
@@ -265,6 +267,14 @@ export default function CosmicAsteroidGame({
     ship.group.position.set(0, 0.7, 0);
     stage.scene.add(ship.group);
 
+    // AA Plasma Ion Ribbon Trail
+    const ionRibbon = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 10 : 18,
+      radius: 0.18,
+      decayRate: 4.5,
+      color: 0xf59e0b,
+    });
+
     const shotGeo = new THREE.SphereGeometry(0.16, 10, 10);
     const shotMat = new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
@@ -346,8 +356,33 @@ export default function CosmicAsteroidGame({
     };
 
     let thrustParticleAcc = 0;
+    let ribbonAcc = 0;
+
+    // Register AA Overdrive Ultimate: Supernova Shockwave Pulse
+    stage.setOverdriveHandler(() => {
+      const s = shipStateRef.current;
+      s.invuln = Math.max(s.invuln, 3.2);
+      let cleared = 0;
+      for (const tier of asteroidTiers) {
+        const pool = asteroidPools[tier];
+        const items = pool.getActiveItems();
+        for (let i = items.length - 1; i >= 0; i--) {
+          const a = items[i];
+          if (Math.hypot(a.x - s.x, a.z - s.z) < 9.5) {
+            stage.debris.spawn(a.x, 0.7, a.z, 10, 0x22d3ee, 9.0);
+            stage.particles.burst(a.x, 0.7, a.z, 14, 0xfacc15, 8);
+            pool.release(i);
+            cleared++;
+          }
+        }
+      }
+      const bonus = 220 + cleared * 45;
+      addScore(bonus);
+      stage.spawnFloatingText(`SUPERNOVA +${bonus}!`, s.x, 1.8, s.z, '#fde047', { scale: 1.35 });
+    });
 
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       if (gameStateRef.current !== 'playing') return;
 
       const s = shipStateRef.current;
@@ -397,7 +432,13 @@ export default function CosmicAsteroidGame({
         const flicker = 0.9 + Math.sin(elapsed * 28) * 0.22;
         ship.thrusterL.scale.setScalar(flicker);
         ship.thrusterR.scale.setScalar(flicker);
+        ribbonAcc += dt;
+        if (ribbonAcc >= 0.025) {
+          ribbonAcc = 0;
+          ionRibbon.pushPoint(s.x + Math.sin(s.angle) * 0.85, 0.7, s.z + Math.cos(s.angle) * 0.85);
+        }
       }
+      ionRibbon.update(dt);
       ship.shieldMesh.visible = s.invuln > 0;
 
       if (s.invuln > 0) s.invuln -= dt;
@@ -418,7 +459,7 @@ export default function CosmicAsteroidGame({
         sh.life = 1.1;
         sh.mesh.position.set(sh.x, 0.7, sh.z);
         sh.mesh.visible = true;
-        audioController.playLaser();
+        audioController.playSpatialSfx('laser', s.x / WRAP_X, 1.05);
       }
 
       // Update plasma shots
@@ -471,15 +512,28 @@ export default function CosmicAsteroidGame({
             const ax = a.x;
             const az = a.z;
             const sizeTier = a.sizeTier;
-            const pts = sizeTier === 3 ? 20 : sizeTier === 2 ? 50 : 100;
+            const basePts = sizeTier === 3 ? 20 : sizeTier === 2 ? 50 : 100;
+            const styleLabel = sizeTier === 1 ? 'PRECISION SHATTER' : sizeTier === 2 ? 'CORE CRACK' : 'ASTEROID BREAK';
+            const styleSnap = stage.registerStyleAction(sizeTier === 1 ? 95 : sizeTier === 2 ? 65 : 45, sizeTier === 1 ? 14 : 9, styleLabel);
+            const pts = Math.round(basePts * styleSnap.multiplier);
             pool.release(i);
             addScore(pts);
             stage.particles.burst(ax, 0.7, az, sizeTier * 10, 0x06b6d4, 7.5);
+            stage.triggerImpactJuice({
+              x: ax,
+              y: 0.7,
+              z: az,
+              colorHex: sizeTier === 1 ? 0xfacc15 : 0x06b6d4,
+              hitStopSec: sizeTier === 3 ? 0.035 : 0,
+              trauma: sizeTier === 3 ? 0.34 : 0.22,
+              chromatic: sizeTier === 3 ? 0.45 : 0.25,
+              shockwaveRadius: sizeTier * 1.6,
+              debrisCount: 6 + sizeTier * 3,
+            });
             stage.spawnFloatingText(`+${pts}`, ax, 1.35, az, sizeTier === 1 ? '#facc15' : '#38bdf8', {
               scale: sizeTier === 1 ? 1.2 : 0.95
             });
-            stage.triggerTrauma(0.28);
-            audioController.playExplosion();
+            audioController.playSpatialSfx('explosion', ax / WRAP_X, sizeTier === 1 ? 1.2 : 0.95);
 
             if (sizeTier > 1) {
               const nextTier = (sizeTier - 1) as 2 | 1;
@@ -495,9 +549,11 @@ export default function CosmicAsteroidGame({
               s.sector += 1;
               setSector(s.sector);
               s.invuln = 2.0;
+              stage.registerStyleAction(220, 28, `SECTOR ${s.sector} CLEAR!`);
+              stage.triggerFinisherSlowMo(s.x, 0.8, s.z, 0x22d3ee);
+              stage.spawnFloatingText(`SEKTOR ${s.sector}!`, s.x, 2.0, s.z, '#fde047', { scale: 1.4 });
               spawnSectorRef.current(s.sector);
-              stage.kickFov(6);
-              audioController.playPowerup();
+              audioController.playSpatialSfx('powerup', 0, 1.2);
             }
             continue;
           }
@@ -512,13 +568,24 @@ export default function CosmicAsteroidGame({
             s.vx = 0;
             s.vz = 0;
             stage.particles.burst(a.x, 0.7, a.z, 35, 0xef4444, 10);
-            stage.triggerTrauma(0.75);
+            stage.triggerImpactJuice({
+              x: a.x,
+              y: 0.7,
+              z: a.z,
+              colorHex: 0xef4444,
+              hitStopSec: 0.06,
+              trauma: 0.8,
+              chromatic: 1.0,
+              shockwaveRadius: 6.5,
+              debrisCount: 20,
+            });
             if (s.lives <= 0) {
+              stage.triggerFinisherSlowMo(a.x, 0.8, a.z, 0xef4444);
               audioController.playGameOver();
               triggerGameOver(scoreRef.current);
               return;
             }
-            audioController.playHit();
+            audioController.playSpatialSfx('explosion', a.x / WRAP_X, 0.85);
           }
         }
       }

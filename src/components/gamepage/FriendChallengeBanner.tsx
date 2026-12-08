@@ -16,7 +16,7 @@ export const FriendChallengeBanner: React.FC<FriendChallengeBannerProps> = ({
   const diff = challenge.targetScore - currentScore;
 
   return (
-    <div className="w-full max-w-5xl mb-2 px-3 py-2 bg-zinc-950/90 border border-indigo-500/30 rounded-xl backdrop-blur-md shadow-lg flex flex-col gap-1.5 font-sans animate-in fade-in slide-in-from-top-2 duration-200">
+    <div className="w-full max-w-5xl mb-2 px-3 py-2 bg-zinc-950/95 border border-indigo-500/30 rounded-xl shadow-lg flex flex-col gap-1.5 font-sans animate-in fade-in slide-in-from-top-2 duration-200">
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-lg bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">

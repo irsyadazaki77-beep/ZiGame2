@@ -430,7 +430,7 @@ export default function VoidSurvivorGame({
           b.damage = hs.damage;
           b.mesh.position.set(hs.x, 0.75, hs.z);
           b.mesh.visible = true;
-          audioController.playLaser();
+          audioController.playSpatialSfx('laser', Math.max(-0.9, Math.min(0.9, dx / 10)), 1.15);
         }
       }
 
@@ -537,8 +537,24 @@ export default function VoidSurvivorGame({
               isLord ? '#facc15' : '#c084fc',
               { scale: isLord ? 1.25 : 0.82 }
             );
-            stage.triggerTrauma(isLord ? 0.45 : 0.16);
-            audioController.playExplosion();
+            const relPan = Math.max(-0.9, Math.min(0.9, (mxPos - hs.x) / 10));
+            if (isLord) {
+              stage.triggerImpactJuice({
+                x: mxPos,
+                y: 0.65,
+                z: mzPos,
+                colorHex: 0xf59e0b,
+                hitStopSec: 0.055,
+                trauma: 0.52,
+                chromatic: 0.75,
+                fovKick: 4,
+                shockwaveRadius: 5.2
+              });
+              audioController.playSpatialSfx('explosion', relPan, 0.8);
+            } else {
+              stage.triggerTrauma(0.16);
+              audioController.playSpatialSfx('explosion', relPan, 1.1);
+            }
 
             const gem = gemPool.acquire();
             gem.x = mxPos;
@@ -555,16 +571,27 @@ export default function VoidSurvivorGame({
             hs.hp = Math.max(0, hs.hp - dmgTaken);
             setHp(hs.hp);
             hs.invuln = 0.65;
-            stage.triggerTrauma(0.5);
+            stage.triggerImpactJuice({
+              x: hs.x,
+              y: 0.8,
+              z: hs.z,
+              colorHex: 0xef4444,
+              hitStopSec: 0.042,
+              trauma: 0.55,
+              chromatic: 0.78,
+              fovKick: -3,
+              shockwaveRadius: 3.2
+            });
             stage.particles.burst(hs.x, 0.8, hs.z, 20, 0xef4444, 7);
             stage.spawnFloatingText(`-${dmgTaken} HP`, hs.x, 1.7, hs.z, '#f43f5e', { scale: 1.05 });
             gameFx.triggerImpact('damage');
+            audioController.syncIntensityFromGameplay(hs.level, hs.hp <= 35);
             if (hs.hp <= 0) {
               audioController.playGameOver();
               triggerGameOver(scoreRef.current);
               return;
             }
-            audioController.playHit();
+            audioController.playSpatialSfx('hit', 0, 0.82);
           }
         }
       }
@@ -598,11 +625,21 @@ export default function VoidSurvivorGame({
             setHp(hs.hp);
             rebuildOrbitBlades(hs.bladeCount);
             stage.particles.burst(hs.x, 1.0, hs.z, 36, 0x22d3ee, 9);
-            stage.triggerShockwave(hs.x, 0.1, hs.z, 0x22d3ee, 6.2, 0.55);
+            stage.triggerImpactJuice({
+              x: hs.x,
+              y: 0.9,
+              z: hs.z,
+              colorHex: 0x22d3ee,
+              hitStopSec: 0.045,
+              trauma: 0.38,
+              chromatic: 0.55,
+              fovKick: 5,
+              shockwaveRadius: 6.2
+            });
             stage.spawnFloatingText(`LEVEL ${hs.level}!`, hs.x, 2.0, hs.z, '#22d3ee', { scale: 1.35 });
-            stage.kickFov(5);
             gameFx.triggerImpact('powerup');
-            audioController.playPowerup();
+            audioController.playSpatialSfx('powerup', 0, 1.15);
+            audioController.syncIntensityFromGameplay(hs.level * 2, hs.level >= 4);
           }
         }
       }

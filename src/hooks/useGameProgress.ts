@@ -12,6 +12,7 @@ import { logger } from '../utils/logger';
 import { getGameBalanceConfig, ECONOMY_BALANCE_CONFIG } from '../config/balanceConfig';
 import { toCanonicalGameId } from '../config/canonicalGames';
 import { economyService } from '../services/economyService';
+import { getWorldBossState } from '../services/bossRaidService';
 
 export const useGameProgress = (
   profile: PlayerProfile,
@@ -107,6 +108,16 @@ export const useGameProgress = (
   }, [games]);
 
   const checkAchievements = useCallback((gameId: string, currentScore: number) => {
+    let anyEligible = false;
+    for (let i = 0; i < achievements.length; i++) {
+      const ach = achievements[i];
+      if (!ach.unlocked && ach.gameId === gameId && ach.target && currentScore >= ach.target) {
+        anyEligible = true;
+        break;
+      }
+    }
+    if (!anyEligible) return;
+
     let newlyUnlocked = false;
     const unlockedIds: string[] = [];
     const updatedAchievements = achievements.map((ach) => {
@@ -324,13 +335,21 @@ export const useGameProgress = (
       }
     }
 
+    const syncedBossDamage =
+      toCanonicalGameId(gameId) === 'boss-raid'
+        ? getWorldBossState(profile).playerTotalDamage
+        : undefined;
+
     onUpdateProfile(prev => ({
       ...prev,
       streak: newStreak,
       lastPlayDate: todayStr,
       coins: serverNewCoinBalance !== undefined
         ? serverNewCoinBalance
-        : prev.coins + localCoinsEarned
+        : prev.coins + localCoinsEarned,
+      ...(syncedBossDamage !== undefined
+        ? { bossRaidDamage: Math.max(prev.bossRaidDamage || 0, syncedBossDamage) }
+        : {})
     }));
 
     if (!isOfflineOrGuest && serverNewCoinBalance === undefined) {

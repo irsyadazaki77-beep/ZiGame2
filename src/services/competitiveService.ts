@@ -3,14 +3,19 @@ import { isFirebaseReady, auth } from './firebase';
 import { logger } from '../utils/logger';
 import { computePayloadProofClient } from '../utils/sessionCrypto';
 import { toCanonicalGameId } from '../config/canonicalGames';
+import { fetchWithTimeout } from '../utils/resilience';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json'
   };
   if (isFirebaseReady() && auth?.currentUser) {
-    const token = await auth.currentUser.getIdToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch (e) {
+      logger.warn('Failed to retrieve Firebase ID token for competitive service', { error: e });
+    }
   }
   return headers;
 }
@@ -22,14 +27,17 @@ class CompetitiveService {
   public async fetchProfile(): Promise<CompetitiveProfile | null> {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/competitive/profile', { headers });
+      if (!headers['Authorization']) {
+        return null;
+      }
+      const res = await fetchWithTimeout('/api/competitive/profile', { headers, timeoutMs: 6500 });
       if (res.ok) {
         const data = await res.json();
         this.profile = data.profile;
         return this.profile;
       }
     } catch (e) {
-      logger.error('Failed to fetch competitive profile', e);
+      logger.warn('Failed to fetch competitive profile', { error: e });
     }
     return null;
   }
@@ -53,10 +61,14 @@ class CompetitiveService {
   public async startRankedSession(gameId: string): Promise<{ sessionId?: string; nonce?: string; signature?: string; startTime?: number }> {
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/competitive/session/start', {
+      if (!headers['Authorization']) {
+        return {};
+      }
+      const res = await fetchWithTimeout('/api/competitive/session/start', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ gameId })
+        body: JSON.stringify({ gameId }),
+        timeoutMs: 7000
       });
       if (res.ok) {
         const data = await res.json();
@@ -70,7 +82,7 @@ class CompetitiveService {
         return data;
       }
     } catch (e) {
-      logger.error('Failed to start ranked session', e);
+      logger.warn('Failed to start ranked session', { error: e });
     }
     return {};
   }
@@ -87,6 +99,9 @@ class CompetitiveService {
   }): Promise<RankedSubmissionResult | null> {
     try {
       const headers = await getAuthHeaders();
+      if (!headers['Authorization']) {
+        return null;
+      }
       const meta = this.rankedSessionMeta.get(params.sessionId);
       const canonicalGameId = meta?.gameId || toCanonicalGameId(params.gameId);
       const cleanScore = Math.floor(params.score);
@@ -102,7 +117,7 @@ class CompetitiveService {
         headers['X-Client-Proof'] = clientProof;
       }
 
-      const res = await fetch('/api/competitive/submit', {
+      const res = await fetchWithTimeout('/api/competitive/submit', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -111,30 +126,32 @@ class CompetitiveService {
           nonce: meta?.nonce,
           signature: meta?.signature,
           clientProof
-        })
+        }),
+        timeoutMs: 8000
       });
       if (res.ok) {
         this.rankedSessionMeta.delete(params.sessionId);
         const data = await res.json();
-        // Refresh profile after submission
         await this.fetchProfile();
         return data;
       }
     } catch (e) {
-      logger.error('Failed to submit ranked score', e);
+      logger.warn('Failed to submit ranked score', { error: e });
     }
     return null;
   }
 
   public async getRankedLeaderboard(gameId: string, limit: number = 50) {
     try {
-      const res = await fetch(`/api/competitive/leaderboard/${gameId}?limit=${limit}`);
+      const res = await fetchWithTimeout(`/api/competitive/leaderboard/${encodeURIComponent(gameId)}?limit=${limit}`, {
+        timeoutMs: 6500
+      });
       if (res.ok) {
         const data = await res.json();
         return data.entries;
       }
     } catch (e) {
-      logger.error('Failed to fetch ranked leaderboard', e);
+      logger.warn('Failed to fetch ranked leaderboard', { error: e });
     }
     return [];
   }

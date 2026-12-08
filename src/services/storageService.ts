@@ -298,6 +298,25 @@ export const storageService = {
   clearOfflineMutations: (): void => {
     try {
       localStorage.setItem(KEYS.OFFLINE_MUTATIONS, JSON.stringify([]));
+      localStorage.removeItem('zigame_pending_cloud_sync');
+    } catch {}
+  },
+
+  hasPendingCloudSync: (): boolean => {
+    try {
+      return localStorage.getItem('zigame_pending_cloud_sync') === 'true';
+    } catch {
+      return false;
+    }
+  },
+
+  setPendingCloudSync: (pending: boolean): void => {
+    try {
+      if (pending) {
+        localStorage.setItem('zigame_pending_cloud_sync', 'true');
+      } else {
+        localStorage.removeItem('zigame_pending_cloud_sync');
+      }
     } catch {}
   },
 

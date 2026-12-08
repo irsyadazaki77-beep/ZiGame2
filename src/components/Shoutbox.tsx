@@ -50,6 +50,7 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const replyTimeoutsRef = useRef<number[]>([]);
 
   // Initialize with some historical chats
   useEffect(() => {
@@ -66,6 +67,11 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
       };
     });
     setMessages(initialChats);
+
+    return () => {
+      replyTimeoutsRef.current.forEach((id) => clearTimeout(id));
+      replyTimeoutsRef.current = [];
+    };
   }, []);
 
   // Scroll to bottom on new message
@@ -73,9 +79,10 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Periodically generate simulated bot chats
+  // Periodically generate simulated bot chats (paused when tab is backgrounded)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const bot = RETRO_BOTS[Math.floor(Math.random() * RETRO_BOTS.length)];
       const text = BOT_QUOTES[Math.floor(Math.random() * BOT_QUOTES.length)];
       const timeString = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
@@ -94,6 +101,24 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
     return () => clearInterval(interval);
   }, []);
 
+  const scheduleBotReply = () => {
+    const timeoutId = window.setTimeout(() => {
+      replyTimeoutsRef.current = replyTimeoutsRef.current.filter((id) => id !== timeoutId);
+      const bot = RETRO_BOTS[Math.floor(Math.random() * RETRO_BOTS.length)];
+      const text = BOT_RESPONSES_TO_PLAYER[Math.floor(Math.random() * BOT_RESPONSES_TO_PLAYER.length)];
+      const replyMsg: Message = {
+        id: `reply-${Date.now()}`,
+        sender: bot.name,
+        avatar: bot.avatar,
+        text: `@${playerName} ${text}`,
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      };
+      setMessages(prev => [...prev.slice(-30), replyMsg]);
+      audio.playScore();
+    }, 1000 + Math.random() * 1500);
+    replyTimeoutsRef.current.push(timeoutId);
+  };
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim()) return;
@@ -109,23 +134,9 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
       isPlayer: true,
     };
 
-    setMessages(prev => [...prev, playerMsg]);
+    setMessages(prev => [...prev.slice(-30), playerMsg]);
     setInputText('');
-
-    // Bot reacts after a small delay
-    setTimeout(() => {
-      const bot = RETRO_BOTS[Math.floor(Math.random() * RETRO_BOTS.length)];
-      const text = BOT_RESPONSES_TO_PLAYER[Math.floor(Math.random() * BOT_RESPONSES_TO_PLAYER.length)];
-      const replyMsg: Message = {
-        id: `reply-${Date.now()}`,
-        sender: bot.name,
-        avatar: bot.avatar,
-        text: `@${playerName} ${text}`,
-        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => [...prev, replyMsg]);
-      audio.playScore(); // play soft blip sound for bot reaction
-    }, 1000 + Math.random() * 1500);
+    scheduleBotReply();
   };
 
   const handleQuickSend = (quickText: string) => {
@@ -140,21 +151,8 @@ export default function Shoutbox({ playerName, playerAvatar, playerThemeColor }:
       isPlayer: true,
     };
 
-    setMessages(prev => [...prev, playerMsg]);
-
-    setTimeout(() => {
-      const bot = RETRO_BOTS[Math.floor(Math.random() * RETRO_BOTS.length)];
-      const text = BOT_RESPONSES_TO_PLAYER[Math.floor(Math.random() * BOT_RESPONSES_TO_PLAYER.length)];
-      const replyMsg: Message = {
-        id: `reply-${Date.now()}`,
-        sender: bot.name,
-        avatar: bot.avatar,
-        text: `@${playerName} ${text}`,
-        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => [...prev, replyMsg]);
-      audio.playScore();
-    }, 1000 + Math.random() * 1500);
+    setMessages(prev => [...prev.slice(-30), playerMsg]);
+    scheduleBotReply();
   };
 
   const QUICK_REACTIONS = ["GG WP! 🎮", "EZ 🔥", "HI-SCORE! 🏆", "HOKI REK 😂", "NICE COBO! ⚡"];

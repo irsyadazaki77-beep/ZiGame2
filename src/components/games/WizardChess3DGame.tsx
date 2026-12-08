@@ -225,8 +225,20 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
     setSelectedSpell(spell);
     if (spell === 'timeFreeze') {
       setSpellEnergy((prev) => prev - 35);
+      audioController.playSpatialSfx('powerup', 0, 1.15);
       audioController.playLevelUp();
       screenShake.trigger('medium');
+      stageRef.current?.triggerImpactJuice({
+        x: 0,
+        y: 0.35,
+        z: 0,
+        colorHex: 0x38bdf8,
+        hitStopSec: 0.04,
+        trauma: 0.35,
+        chromatic: 0.58,
+        fovKick: -3,
+        shockwaveRadius: 5.5
+      });
       setStatusMessage('SPELL TIME FREEZE! Langkah AI ditunda 1 putaran');
     } else if (spell === 'shieldAegis') {
       if (selectedSquareRef.current) {
@@ -235,8 +247,19 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
         if (p && p.color === 'w') {
           p.isShielded = true;
           setSpellEnergy((prev) => prev - 40);
-          audioController.playPowerup();
+          const worldPos = boardCoordToWorld(row, col);
+          audioController.playSpatialSfx('powerup', Math.max(-0.9, Math.min(0.9, (col - 3.5) / 3.5)), 1.05);
           screenShake.trigger('medium');
+          stageRef.current?.triggerImpactJuice({
+            x: worldPos.x,
+            y: 0.3,
+            z: worldPos.z,
+            colorHex: 0x10b981,
+            hitStopSec: 0.035,
+            trauma: 0.28,
+            chromatic: 0.42,
+            shockwaveRadius: 3.0
+          });
           rebuildScenePiecesRef.current?.();
           setStatusMessage('PERISAI AEGIS AKTIF PADA BIDAK TERPILIH!');
         }
@@ -633,6 +656,8 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
         const checkNow = isKingInCheck(nextBoard, nextColor);
         setInCheckColor(checkNow ? nextColor : null);
 
+        audioController.syncIntensityFromGameplay(comboMultiplier, checkNow);
+
         if (nextLegal.length === 0) {
           if (checkNow) {
             const winnerName = movingPiece.color === 'w' ? 'Putih (Kemenangan Skakmat!)' : 'Hitam (Skakmat)';
@@ -646,7 +671,17 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
             setMatchEnded({ winner: winnerName, reason: 'Skakmat di Katedral Gotik' });
             audioController.playGameOver();
             screenShake.trigger('heavy');
-            stage.cameraRig.addTrauma(0.8);
+            stage.triggerImpactJuice({
+              x: destWorld.x,
+              y: 0.35,
+              z: destWorld.z,
+              colorHex: 0xfacc15,
+              hitStopSec: 0.075,
+              trauma: 0.85,
+              chromatic: 0.95,
+              fovKick: -5,
+              shockwaveRadius: 6.5
+            });
             triggerGameOver(scoreValRef.current);
           } else {
             setStatusMessage('REMIS (Stalemate)');
@@ -658,9 +693,18 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
         }
 
         if (checkNow) {
-          audioController.playHit();
+          audioController.playSpatialSfx('hit', Math.max(-0.9, Math.min(0.9, (move.toCol - 3.5) / 3.5)), 0.85);
           screenShake.trigger('medium');
-          stage.cameraRig.addTrauma(0.35);
+          stage.triggerImpactJuice({
+            x: destWorld.x,
+            y: 0.3,
+            z: destWorld.z,
+            colorHex: 0xef4444,
+            hitStopSec: 0.045,
+            trauma: 0.42,
+            chromatic: 0.65,
+            shockwaveRadius: 3.4
+          });
           setStatusMessage(`SKAK! Raja ${nextColor === 'w' ? 'Putih' : 'Hitam'} terancam!`);
         } else {
           setStatusMessage(
@@ -841,8 +885,21 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
             seq.shattered = true;
             seq.victimMesh.visible = false;
             spawnStoneShatter(seq.targetPos, turnRef.current === 'w' ? 'b' : 'w');
+            const pan = Math.max(-0.9, Math.min(0.9, seq.targetPos.x / 4));
+            audioController.playSpatialSfx('capture', pan, 1.0);
             audioController.playExplosion();
             screenShake.trigger('heavy');
+            stage.triggerImpactJuice({
+              x: seq.targetPos.x,
+              y: 0.25,
+              z: seq.targetPos.z,
+              colorHex: turnRef.current === 'w' ? 0xf59e0b : 0xf43f5e,
+              hitStopSec: 0.055,
+              trauma: 0.52,
+              chromatic: 0.72,
+              fovKick: -4,
+              shockwaveRadius: 3.8
+            });
           } else if (seq.progress < 1.15) {
             seq.attackerMesh.position.lerp(seq.targetPos, 0.25);
             seq.attackerMesh.rotation.x = THREE.MathUtils.damp(seq.attackerMesh.rotation.x, 0, 12, dt);

@@ -61,6 +61,7 @@ export const GAME_BALANCE_CONFIG: Record<string, GameBalanceConfig> = {
   'wizard-chess': { baseCoinMultiplier: 0.18, baseXpMultiplier: 0.28, maxScoreCeiling: 120000, maxScorePerSec: 300, minDurationMs: 4000, idealPlayDurationSec: 180, masteryDifficultyWeight: 1.35 },
   'desk-racer': { baseCoinMultiplier: 0.16, baseXpMultiplier: 0.24, maxScoreCeiling: 150000, maxScorePerSec: 350, minDurationMs: 3000, idealPlayDurationSec: 90, masteryDifficultyWeight: 1.3 },
   'world-box': { baseCoinMultiplier: 0.16, baseXpMultiplier: 0.26, maxScoreCeiling: 250000, maxScorePerSec: 400, minDurationMs: 3000, idealPlayDurationSec: 180, masteryDifficultyWeight: 1.35 },
+  'boss-raid': { baseCoinMultiplier: 0.14, baseXpMultiplier: 0.28, maxScoreCeiling: 350000, maxScorePerSec: 550, minDurationMs: 3000, idealPlayDurationSec: 120, masteryDifficultyWeight: 1.4 },
   'default': { baseCoinMultiplier: 0.1, baseXpMultiplier: 0.15, maxScoreCeiling: 250000, maxScorePerSec: 350, minDurationMs: 1500, idealPlayDurationSec: 60, masteryDifficultyWeight: 1.0 }
 };
 
@@ -92,19 +93,19 @@ const _seasonEndIso = new Date(_now.getTime() + 90 * 24 * 60 * 60 * 1000).toISOS
 
 export const SEASON_CONFIG = {
   activeSeason: {
-    id: 'season_1',
-    name: 'Season 1: Neon Cyber Genesis',
-    theme: '#6366f1',
-    themeName: 'Cyber Indigo',
-    description: 'Buktikan ketangguhanmu di era pertama ZiGame. Kumpulkan Cyber Shards & raih gelar Cyber Vanguard!',
+    id: 'season_3_neon_ascension',
+    name: 'Season 3: Neon Ascension',
+    theme: '#22d3ee',
+    themeName: 'Cyberpunk Neon AA',
+    description: 'Taklukkan Chrono-Titan Omega di Titan Boss Raid 3D, kuasai Liga Mingguan, dan naiki 50 Tier Battle Pass Neon Ascension!',
     startAt: _seasonStartIso,
     endAt: _seasonEndIso,
-    featuredGames: ['space-defender', 'brick-breaker', 'snake'],
+    featuredGames: ['boss-raid', 'neon-drift', 'space-defender'],
     badgeReward: {
-      id: 'badge_season_1_master',
-      name: 'Cyber Vanguard 2026',
-      icon: '🛡️',
-      description: 'Diberikan kepada pemain berprestasi pada Season 1: Neon Cyber Genesis.'
+      id: 'badge_season_3_ascension',
+      name: 'Neon Ascension Sovereign',
+      icon: '💠',
+      description: 'Diberikan kepada Komandan berprestasi pada Season 3: Neon Ascension.'
     },
     cosmeticReward: {
       id: 'avatar_season_1_cyber_dragon',

@@ -1,18 +1,24 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { motion } from 'motion/react';
-import { Play, Sparkles, Target, ArrowRight, Zap, Trophy, Star, Flame, Gift } from 'lucide-react';
+import { Play, Sparkles, Target, ArrowRight, Zap, Trophy, Star, Flame } from 'lucide-react';
 import { GameStats, DailyMission, Achievement, PlayerProfile, RecentlyPlayedEntry } from '../types';
 import { challengeService } from '../services/challengeService';
 import { dailyStreakService } from '../services/dailyStreakService';
-import { getRecommendedGames, getTrendingGames } from '../utils/recommendationEngine';
+import { getRecommendedGames } from '../utils/recommendationEngine';
 import { audioController } from '../sdk/audioController';
 import { useNavigate } from 'react-router-dom';
-import { NewPlayerOnboardingModal } from '../components/onboarding/NewPlayerOnboardingModal';
-import { DailyStreakModal } from '../components/rewards/DailyStreakModal';
 import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
 import { getGameQualityInfo } from '../config/qualityTiers';
 import GameCard from '../components/GameCard';
 import { GameArtwork } from '../components/GameArtwork';
+import { SeasonalLiveHub } from '../components/home/SeasonalLiveHub';
+
+const NewPlayerOnboardingModal = lazy(() =>
+  import('../components/onboarding/NewPlayerOnboardingModal').then((m) => ({ default: m.NewPlayerOnboardingModal }))
+);
+const DailyStreakModal = lazy(() =>
+  import('../components/rewards/DailyStreakModal').then((m) => ({ default: m.DailyStreakModal }))
+);
 
 interface HomeProps {
   games: GameStats[];
@@ -40,7 +46,7 @@ export default function Home({
   const navigate = useNavigate();
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showDailyStreakModal, setShowDailyStreakModal] = useState(false);
-  const streakInfo = dailyStreakService.getStreakInfo();
+  const streakInfo = useMemo(() => dailyStreakService.getStreakInfo(), [profile.streak, profile.lastPlayDate]);
 
   useEffect(() => {
     try {
@@ -51,7 +57,7 @@ export default function Home({
         setShowDailyStreakModal(true);
       }
     } catch {}
-  }, [totalPlays, recentlyPlayed]);
+  }, [totalPlays, recentlyPlayed, streakInfo.canClaimToday]);
 
   // Favorites state for GameCards
   const [favorites, setFavorites] = useState<string[]>(() => {
@@ -63,15 +69,19 @@ export default function Home({
     }
   });
 
-  const toggleFavorite = (e: React.MouseEvent, gameId: string) => {
+  const toggleFavorite = useCallback((e: React.MouseEvent, gameId: string) => {
     e.stopPropagation();
     audioController.playCoin();
-    const updated = favorites.includes(gameId)
-      ? favorites.filter(id => id !== gameId)
-      : [...favorites, gameId];
-    setFavorites(updated);
-    localStorage.setItem('arcade_favorite_games', JSON.stringify(updated));
-  };
+    setFavorites((prev) => {
+      const updated = prev.includes(gameId)
+        ? prev.filter(id => id !== gameId)
+        : [...prev, gameId];
+      try {
+        localStorage.setItem('arcade_favorite_games', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  }, []);
 
   // Active challenges
   const activeChallenges = useMemo(() => {
@@ -84,8 +94,10 @@ export default function Home({
 
   // Shelves computation
   const flagshipGames = useMemo(() => {
-    const featured = games.filter(g => g.featured);
-    if (featured.length > 0) return featured.slice(0, 8);
+    const bossRaid = games.find(g => g.id === 'boss-raid');
+    const featured = games.filter(g => g.featured && g.id !== 'boss-raid');
+    const ordered = bossRaid ? [bossRaid, ...featured] : featured;
+    if (ordered.length > 0) return ordered.slice(0, 8);
     const list = games.filter(g => getGameQualityInfo(g.id).tier === 'flagship');
     return list.length > 0 ? list.slice(0, 4) : games.slice(0, 4);
   }, [games]);
@@ -126,33 +138,42 @@ export default function Home({
     >
       {/* First-Run Onboarding Modal */}
       {showOnboarding && (
-        <NewPlayerOnboardingModal
-          games={games}
-          profile={profile}
-          onComplete={(favoriteGenres, selectedGameId) => {
-            try {
-              localStorage.setItem('zigame_onboarding_completed', 'true');
-            } catch {}
-            setShowOnboarding(false);
-            if (favoriteGenres.length > 0) {
-              onUpdateProfile({ favoriteGenre: favoriteGenres[0], hasCompletedOnboarding: true });
-            } else {
-              onUpdateProfile({ hasCompletedOnboarding: true });
-            }
-            if (selectedGameId) {
-              onSelectGame(selectedGameId);
-            }
-          }}
-          onSkip={() => {
-            try {
-              localStorage.setItem('zigame_onboarding_completed', 'true');
-            } catch {}
-            setShowOnboarding(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <NewPlayerOnboardingModal
+            games={games}
+            profile={profile}
+            onComplete={(favoriteGenres, selectedGameId) => {
+              try {
+                localStorage.setItem('zigame_onboarding_completed', 'true');
+              } catch {}
+              setShowOnboarding(false);
+              if (favoriteGenres.length > 0) {
+                onUpdateProfile({ favoriteGenre: favoriteGenres[0], hasCompletedOnboarding: true });
+              } else {
+                onUpdateProfile({ hasCompletedOnboarding: true });
+              }
+              if (selectedGameId) {
+                onSelectGame(selectedGameId);
+              }
+            }}
+            onSkip={() => {
+              try {
+                localStorage.setItem('zigame_onboarding_completed', 'true');
+              } catch {}
+              setShowOnboarding(false);
+            }}
+          />
+        </Suspense>
       )}
 
-      {/* 1. Editorial Spotlight Hero Banner */}
+      {/* 1. Seasonal Command Hub & Live Events */}
+      <SeasonalLiveHub
+        profile={profile}
+        games={games}
+        onSelectGame={onSelectGame}
+      />
+
+      {/* Secondary Spotlight Game */}
       {spotlightGame && (
         <section className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-border-subtle bg-surface-card shadow-xl">
           <div className="absolute inset-0">
@@ -195,7 +216,7 @@ export default function Home({
 
             {/* Quick Stats Pill */}
             <div className="hidden lg:flex flex-col items-end gap-2 shrink-0">
-              <div className="bg-surface-elevated/90 backdrop-blur-md border border-border-medium p-4 rounded-2xl space-y-2 min-w-[200px]">
+              <div className="bg-surface-elevated/95 border border-border-medium p-4 rounded-2xl space-y-2 min-w-[200px]">
                 <div className="flex items-center justify-between text-xs text-text-muted">
                   <span>Tingkat Kesulitan</span>
                   <span className="font-semibold text-text-primary">{spotlightGame.difficulty || 'Medium'}</span>
@@ -215,12 +236,16 @@ export default function Home({
       )}
 
       {/* Daily Login Streak Reward Modal */}
-      <DailyStreakModal
-        isOpen={showDailyStreakModal}
-        onClose={() => setShowDailyStreakModal(false)}
-        profile={profile}
-        onUpdateProfile={onUpdateProfile}
-      />
+      {showDailyStreakModal && (
+        <Suspense fallback={null}>
+          <DailyStreakModal
+            isOpen={showDailyStreakModal}
+            onClose={() => setShowDailyStreakModal(false)}
+            profile={profile}
+            onUpdateProfile={onUpdateProfile}
+          />
+        </Suspense>
+      )}
 
       {/* Daily Streak & PWA Card Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
@@ -426,7 +451,7 @@ export default function Home({
                 game={game}
                 isFavorite={favorites.includes(game.id)}
                 onToggleFavorite={toggleFavorite}
-                onClick={() => onSelectGame(game.id)}
+                onSelect={onSelectGame}
               />
             </div>
           ))}
@@ -460,7 +485,7 @@ export default function Home({
                 game={game}
                 isFavorite={favorites.includes(game.id)}
                 onToggleFavorite={toggleFavorite}
-                onClick={() => onSelectGame(game.id)}
+                onSelect={onSelectGame}
               />
             </div>
           ))}

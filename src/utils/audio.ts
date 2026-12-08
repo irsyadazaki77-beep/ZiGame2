@@ -892,8 +892,159 @@ class RetroAudio {
   }
 
   public setBgmIntensity(intensity: BgmIntensity): void {
+    if (this.bgmIntensity === intensity) return;
     this.bgmIntensity = intensity;
     this.notify();
+  }
+
+  /**
+   * Automatically escalates dynamic synthwave BGM tempo based on live combo or boss state.
+   */
+  public syncIntensityFromGameplay(combo: number, isBossOrCritical = false): BgmIntensity {
+    const next: BgmIntensity = isBossOrCritical || combo >= 8 ? 'critical' : combo >= 4 ? 'high' : 'normal';
+    this.setBgmIntensity(next);
+    return next;
+  }
+
+  private spatialAudioEnabled: boolean = true;
+
+  public isSpatialAudioEnabled(): boolean {
+    return this.spatialAudioEnabled;
+  }
+
+  public setSpatialAudioEnabled(enabled: boolean): void {
+    this.spatialAudioEnabled = enabled;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('zigame_spatial_audio', String(enabled));
+      } catch {}
+    }
+    this.notify();
+  }
+
+  /**
+   * Plays a procedural 3D stereo-panned SFX using Web Audio StereoPannerNode.
+   * @param kind Semantic SFX category
+   * @param panNormalized Stereo position from -1 (full left) to +1 (full right)
+   * @param pitchScale Optional pitch multiplier (e.g. combo escalation)
+   */
+  public playSpatialSfx(
+    kind:
+      | 'hit'
+      | 'laser'
+      | 'explosion'
+      | 'powerup'
+      | 'combo'
+      | 'capture'
+      | 'score'
+      | 'bounce'
+      | 'click'
+      | 'jump',
+    panNormalized = 0,
+    pitchScale = 1.0
+  ): void {
+    if (this.isMuted || this.sfxVolume <= 0 || this.masterVolume <= 0) return;
+    if (!this.hasUserGesture) return;
+    this.initContext();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const clampedPan = this.spatialAudioEnabled
+      ? Math.max(-0.95, Math.min(0.95, panNormalized))
+      : 0;
+    const safePitch = Math.max(0.5, Math.min(2.2, pitchScale));
+
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const panner =
+        typeof this.ctx.createStereoPanner === 'function' ? this.ctx.createStereoPanner() : null;
+
+      let dur = 0.14;
+      const vol = Math.min(0.28, 0.16 * this.sfxVolume);
+
+      if (kind === 'laser') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(920 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(220 * safePitch, now + 0.11);
+        dur = 0.11;
+      } else if (kind === 'explosion') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(160 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+        dur = 0.24;
+      } else if (kind === 'powerup') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(420 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(980 * safePitch, now + 0.18);
+        dur = 0.18;
+      } else if (kind === 'combo') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(560 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(880 * safePitch, now + 0.12);
+        dur = 0.12;
+      } else if (kind === 'capture') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(290 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.2);
+        dur = 0.2;
+      } else if (kind === 'score') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(660 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(1046.5 * safePitch, now + 0.13);
+        dur = 0.13;
+      } else if (kind === 'bounce') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(440 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(260 * safePitch, now + 0.08);
+        dur = 0.08;
+      } else if (kind === 'click') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(780 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(520 * safePitch, now + 0.045);
+        dur = 0.045;
+      } else if (kind === 'jump') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(200 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(640 * safePitch, now + 0.13);
+        dur = 0.13;
+      } else {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(320 * safePitch, now);
+        osc.frequency.exponentialRampToValueAtTime(120, now + 0.09);
+        dur = 0.09;
+      }
+
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(gain);
+      if (panner) {
+        panner.pan.setValueAtTime(clampedPan, now);
+        gain.connect(panner);
+        panner.connect(this.masterGain || this.ctx.destination);
+        this.activeNodes.add(panner);
+      } else {
+        gain.connect(this.masterGain || this.ctx.destination);
+      }
+
+      this.activeNodes.add(osc);
+      this.activeNodes.add(gain);
+
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+          panner?.disconnect();
+        } catch {}
+        this.activeNodes.delete(osc);
+        this.activeNodes.delete(gain);
+        if (panner) this.activeNodes.delete(panner);
+      };
+
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
+    } catch {}
   }
 
   startBGM() {

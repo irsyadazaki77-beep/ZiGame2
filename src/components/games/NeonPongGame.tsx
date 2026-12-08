@@ -17,6 +17,7 @@ import { Zap, Trophy } from 'lucide-react';
 
 const TABLE_HALF_W = 6.2;
 const TABLE_HALF_Z = 7.2;
+const _unitScale = new THREE.Vector3(1, 1, 1);
 
 export default function NeonPongGame({
   onGameOver,
@@ -81,6 +82,7 @@ export default function NeonPongGame({
     setPlayerGoals(0);
     setAiGoals(0);
     setRally(0);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -260,7 +262,18 @@ export default function NeonPongGame({
     container.addEventListener('pointerdown', updatePaddleFromPointer);
     container.addEventListener('pointermove', updatePaddleFromPointer);
 
+    // Register AA Overdrive Ultimate: Hyper Smash Launch + Score Surge
+    stage.setOverdriveHandler(() => {
+      const p = pongRef.current;
+      p.vz = -19.5;
+      p.vx = (Math.random() > 0.5 ? 1 : -1) * 9.5;
+      addScore(120);
+      stage.debris.spawn(p.puckX, 0.35, p.puckZ, 16, 0xfacc15, 9.0);
+      stage.spawnFloatingText('HYPER SMASH +120!', p.puckX, 1.5, p.puckZ, '#fde047', { scale: 1.35 });
+    });
+
     stage.startLoop((dt) => {
+      if (dt <= 0) return;
       if (gameStateRef.current !== 'playing') return;
 
       const p = pongRef.current;
@@ -284,12 +297,14 @@ export default function NeonPongGame({
         p.puckX = -TABLE_HALF_W + 0.4;
         p.vx = Math.abs(p.vx);
         stage.particles.burst(p.puckX, 0.25, p.puckZ, 8, 0x3b82f6, 4.5);
-        audioController.playClick();
+        stage.debris.spawn(p.puckX, 0.25, p.puckZ, 4, 0x3b82f6, 4.8);
+        audioController.playSpatialSfx('bounce', -0.85, 1.0);
       } else if (p.puckX > TABLE_HALF_W - 0.4) {
         p.puckX = TABLE_HALF_W - 0.4;
         p.vx = -Math.abs(p.vx);
         stage.particles.burst(p.puckX, 0.25, p.puckZ, 8, 0x3b82f6, 4.5);
-        audioController.playClick();
+        stage.debris.spawn(p.puckX, 0.25, p.puckZ, 4, 0x3b82f6, 4.8);
+        audioController.playSpatialSfx('bounce', 0.85, 1.0);
       }
 
       const pZ = TABLE_HALF_Z - 0.5;
@@ -299,12 +314,27 @@ export default function NeonPongGame({
         p.vx = offset * 10.5;
         p.rally += 1;
         setRally(p.rally);
-        const rallyPts = 15 + p.rally * 2;
+        const styleSnap = stage.registerStyleAction(
+          65 + Math.min(80, p.rally * 10),
+          12,
+          p.rally >= 4 ? `RALLY CHAIN x${p.rally}` : 'NEON DEFLECT'
+        );
+        const rallyPts = Math.round((15 + p.rally * 2) * styleSnap.multiplier);
         addScore(rallyPts);
         playerPaddle.scale.set(1.16, 1.25, 0.78);
         triggerMeshHitFlash(playerPaddle, 0.09, 0x22d3ee);
         stage.particles.burst(p.puckX, 0.3, pZ, 18, 0x22d3ee, 6.8);
-        stage.triggerShockwave(p.puckX, 0.08, pZ, 0x22d3ee, 2.5, 0.35);
+        stage.triggerImpactJuice({
+          x: p.puckX,
+          y: 0.25,
+          z: pZ,
+          colorHex: 0x22d3ee,
+          hitStopSec: p.rally >= 4 ? 0.028 : 0,
+          trauma: 0.22,
+          chromatic: p.rally >= 4 ? 0.45 : 0.22,
+          shockwaveRadius: 2.6,
+          debrisCount: 8,
+        });
         stage.spawnFloatingText(
           p.rally >= 3 ? `RALLY x${p.rally}! +${rallyPts}` : `+${rallyPts}`,
           p.puckX,
@@ -313,8 +343,7 @@ export default function NeonPongGame({
           p.rally >= 3 ? '#facc15' : '#22d3ee',
           { scale: p.rally >= 3 ? 1.05 : 0.82 }
         );
-        stage.triggerTrauma(0.2);
-        audioController.playReflect();
+        audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 1.0 + Math.min(0.4, p.rally * 0.04));
       }
 
       const aZ = -(TABLE_HALF_Z - 0.5);
@@ -325,24 +354,30 @@ export default function NeonPongGame({
         aiPaddle.scale.set(1.16, 1.25, 0.78);
         triggerMeshHitFlash(aiPaddle, 0.09, 0xf43f5e);
         stage.particles.burst(p.puckX, 0.3, aZ, 16, 0xf43f5e, 6.5);
-        stage.triggerShockwave(p.puckX, 0.08, aZ, 0xf43f5e, 2.5, 0.35);
-        audioController.playReflect();
+        stage.triggerImpactJuice({
+          x: p.puckX,
+          y: 0.25,
+          z: aZ,
+          colorHex: 0xf43f5e,
+          shockwaveRadius: 2.5,
+          debrisCount: 6,
+        });
+        audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 0.92);
       }
 
-      playerPaddle.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 14));
-      aiPaddle.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 14));
+      playerPaddle.scale.lerp(_unitScale, Math.min(1, dt * 14));
+      aiPaddle.scale.lerp(_unitScale, Math.min(1, dt * 14));
 
       if (p.puckZ < -TABLE_HALF_Z - 0.6) {
         p.playerGoals += 1;
         setPlayerGoals(p.playerGoals);
-        addScore(100);
-        stage.particles.burst(p.puckX, 0.5, -TABLE_HALF_Z, 34, 0x22d3ee, 9.5);
-        stage.triggerShockwave(p.puckX, 0.08, -TABLE_HALF_Z, 0x22d3ee, 4.8, 0.52);
-        stage.spawnFloatingText('GOAL! +100', p.puckX, 1.5, -TABLE_HALF_Z + 1.0, '#22d3ee', { scale: 1.4 });
-        stage.triggerTrauma(0.45);
-        stage.kickFov(4);
+        const styleSnap = stage.registerStyleAction(210, 26, 'NEON GOAL!');
+        const goalPts = Math.round(100 * styleSnap.multiplier);
+        addScore(goalPts);
+        stage.triggerFinisherSlowMo(p.puckX, 0.5, -TABLE_HALF_Z, 0x22d3ee);
+        stage.spawnFloatingText(`GOAL! +${goalPts}`, p.puckX, 1.5, -TABLE_HALF_Z + 1.0, '#22d3ee', { scale: 1.4 });
         gameFx.triggerImpact('milestone');
-        audioController.playWin();
+        audioController.playSpatialSfx('powerup', p.puckX / TABLE_HALF_W, 1.25);
         p.puckX = 0;
         p.puckZ = 0;
         p.vz = 10.5;
@@ -355,12 +390,22 @@ export default function NeonPongGame({
         p.rally = 0;
         setRally(0);
         stage.particles.burst(p.puckX, 0.5, TABLE_HALF_Z, 34, 0xef4444, 9.5);
-        stage.triggerShockwave(p.puckX, 0.08, TABLE_HALF_Z, 0xef4444, 4.8, 0.52);
+        stage.triggerImpactJuice({
+          x: p.puckX,
+          y: 0.4,
+          z: TABLE_HALF_Z,
+          colorHex: 0xef4444,
+          hitStopSec: 0.055,
+          trauma: 0.72,
+          chromatic: 0.9,
+          shockwaveRadius: 5.0,
+          debrisCount: 16,
+        });
         stage.spawnFloatingText('AI GOAL!', p.puckX, 1.5, TABLE_HALF_Z - 1.0, '#ef4444', { scale: 1.3 });
-        stage.triggerTrauma(0.65);
         gameFx.triggerImpact('damage');
-        audioController.playHit();
+        audioController.playSpatialSfx('explosion', p.puckX / TABLE_HALF_W, 0.85);
         if (p.aiGoals >= 5) {
+          stage.triggerFinisherSlowMo(p.puckX, 0.5, TABLE_HALF_Z, 0xef4444);
           audioController.playGameOver();
           triggerGameOver(scoreRef.current);
           return;

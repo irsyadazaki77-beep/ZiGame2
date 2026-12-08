@@ -5,7 +5,7 @@ import { challengeService } from '../services/challengeService';
 import { progressionService } from '../services/progressionService';
 import { audio } from '../utils/audio';
 import Quests from './Quests';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Target, Clock, Calendar, Sparkles, Check, Gift, ShieldAlert, Award, Star, Trophy, 
   HelpCircle, ArrowUpRight, ArrowDownRight, RefreshCw, Sparkle, Swords, Users, Play, Copy, Share2 
@@ -14,6 +14,9 @@ import { friendChallengeService, FriendChallenge } from '../services/friendChall
 import { CreateFriendChallengeModal } from '../components/gamepage/CreateFriendChallengeModal';
 import { BattlePassTrack } from '../components/rewards/BattlePassTrack';
 import { GridLevelEditor } from '../components/gameplay/GridLevelEditor';
+import { CyberCampaignPanel } from '../components/campaign/CyberCampaignPanel';
+import { TournamentAndGuildsPanel } from '../components/competitive/TournamentAndGuildsPanel';
+import { BossRaidTrackerPanel } from '../components/competitive/BossRaidTrackerPanel';
 import { economyService } from '../services/economyService';
 
 interface ChallengesPageProps {
@@ -23,6 +26,22 @@ interface ChallengesPageProps {
   onUpdateProfile: (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => void;
 }
 
+type ChallengesTab = 'daily' | 'weekly' | 'missions' | 'special' | 'quests' | 'friends' | 'battlepass' | 'ugc' | 'campaign' | 'league' | 'bossraid';
+
+const VALID_CHALLENGES_TABS: ChallengesTab[] = [
+  'daily',
+  'weekly',
+  'missions',
+  'special',
+  'quests',
+  'friends',
+  'battlepass',
+  'ugc',
+  'campaign',
+  'league',
+  'bossraid',
+];
+
 export default function ChallengesPage({
   profile,
   games,
@@ -30,13 +49,29 @@ export default function ChallengesPage({
   onUpdateProfile
 }: ChallengesPageProps) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<'daily' | 'weekly' | 'missions' | 'special' | 'quests' | 'friends' | 'battlepass' | 'ugc'>('daily');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTabParam = searchParams.get('tab') as ChallengesTab | null;
+  const [tab, setTabState] = useState<ChallengesTab>(
+    initialTabParam && VALID_CHALLENGES_TABS.includes(initialTabParam) ? initialTabParam : 'daily'
+  );
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [friendSubTab, setFriendSubTab] = useState<'incoming' | 'outgoing'>('incoming');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [selectedGameForChallenge, setSelectedGameForChallenge] = useState<GameStats>(() => games[0]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const setTab = (nextTab: ChallengesTab) => {
+    setTabState(nextTab);
+    setSearchParams({ tab: nextTab }, { replace: true });
+  };
+
+  useEffect(() => {
+    const param = searchParams.get('tab') as ChallengesTab | null;
+    if (param && VALID_CHALLENGES_TABS.includes(param) && param !== tab) {
+      setTabState(param);
+    }
+  }, [searchParams]);
 
   const incomingChallenges = friendChallengeService.getIncomingChallenges();
   const outgoingChallenges = friendChallengeService.getOutgoingChallenges();
@@ -91,20 +126,20 @@ export default function ChallengesPage({
       className="space-y-6 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6"
     >
       {/* Visual Header Banner */}
-      <section className="relative rounded-3xl overflow-hidden border border-border-subtle bg-surface-card flex flex-col justify-center px-6 md:px-10 py-8 shadow-sm">
+      <section className="relative rounded-3xl overflow-hidden border border-cyan-500/25 bg-surface-card flex flex-col justify-center px-6 md:px-10 py-8 shadow-sm">
         <div className="absolute inset-0 bg-gradient-to-r from-surface-card via-surface-card/90 to-transparent z-10" />
-        <div className="absolute inset-0 z-0 bg-gradient-to-r from-amber-500/5 to-indigo-500/5" style={{ backgroundImage: 'radial-gradient(circle at 100% 50%, rgba(99, 102, 241, 0.08), transparent 50%), radial-gradient(circle at 0% 100%, rgba(245, 158, 11, 0.06), transparent 50%)' }} />
+        <div className="absolute inset-0 z-0 bg-gradient-to-r from-cyan-500/8 to-indigo-500/8" style={{ backgroundImage: 'radial-gradient(circle at 100% 50%, rgba(34, 211, 238, 0.10), transparent 50%), radial-gradient(circle at 0% 100%, rgba(99, 102, 241, 0.08), transparent 50%)' }} />
 
-        <div className="relative z-20 max-w-xl space-y-2">
-          <div className="bg-amber-500/10 border border-amber-500/20 text-amber-500 dark:text-amber-400 text-[10px] font-mono font-bold px-2.5 py-1 rounded-md w-fit uppercase tracking-wider flex items-center gap-1.5">
-            <Trophy size={12} className="text-amber-500" />
-            DIAL TANTANGAN &amp; PRESTASI
+        <div className="relative z-20 max-w-2xl space-y-2">
+          <div className="text-cyan-400 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
+            <Trophy size={13} className="text-cyan-400" />
+            <span>Musim 3: Neon Ascension · Arena Kompetitif</span>
           </div>
           <h1 className="text-xl md:text-3xl font-black tracking-wider text-text-primary font-display uppercase">
-            TANTANGAN <span className="text-amber-500 dark:text-amber-400">SIBER</span>
+            TANTANGAN &amp; <span className="text-cyan-400">KOMPETISI NEON AA</span>
           </h1>
-          <p className="text-text-muted text-xs leading-relaxed font-sans max-w-md">
-            Selesaikan misi khusus, klaim hadiah koin harian, dan kumpulkan XP untuk menaikkan level akun Anda.
+          <p className="text-text-secondary text-xs sm:text-sm leading-relaxed font-sans max-w-lg">
+            Selesaikan misi harian, taklukkan Boss Raid 3D, panjat Liga Turnamen Mingguan, dan buka 50 tier hadiah Battle Pass Season 3.
           </p>
         </div>
       </section>
@@ -160,17 +195,44 @@ export default function ChallengesPage({
           <Swords size={13} className="text-indigo-400" /> Tantangan Teman
         </button>
         <button
-          onClick={() => { audio.playHit(); setTab('battlepass'); }}
+          onClick={() => { audio.playHit(); setTab('campaign'); }}
           className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'battlepass' ? 'bg-amber-500/15 text-amber-500 dark:text-amber-400 border border-amber-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
+            tab === 'campaign' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
+          }`}
+          data-testid="tab-campaign"
+        >
+          <Award size={13} className="text-cyan-400" /> Campaign 3D
+        </button>
+        <button
+          onClick={() => { audio.playHit(); setTab('league'); }}
+          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
+            tab === 'league' ? 'bg-purple-500/15 text-purple-400 border border-purple-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
+          }`}
+          data-testid="tab-league-guilds"
+        >
+          <Users size={13} className="text-purple-400" /> Turnamen &amp; Guild
+        </button>
+        <button
+          onClick={() => { audio.playHit(); setTab('bossraid'); }}
+          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
+            tab === 'bossraid' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
+          }`}
+          data-testid="tab-boss-raid"
+        >
+          <ShieldAlert size={13} className="text-rose-400" /> Boss Raid 3D
+        </button>
+        <button
+          onClick={() => { audio.playHit(); setTab('battlepass'); }}
+          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
+            tab === 'battlepass' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
           }`}
           data-testid="tab-battlepass"
         >
-          <Trophy size={13} className="text-amber-400" /> Cyber Pass S2
+          <Trophy size={13} className="text-cyan-400" /> Battle Pass S3
         </button>
         <button
           onClick={() => { audio.playHit(); setTab('ugc'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
+          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
             tab === 'ugc' ? 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 border border-emerald-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
           }`}
           data-testid="tab-ugc-editor"
@@ -191,7 +253,13 @@ export default function ChallengesPage({
 
       {/* Main Grid View */}
       <div className="pt-2">
-        {tab === 'battlepass' ? (
+        {tab === 'campaign' ? (
+          <CyberCampaignPanel profile={profile} games={games} onUpdateProfile={onUpdateProfile} />
+        ) : tab === 'league' ? (
+          <TournamentAndGuildsPanel profile={profile} games={games} onUpdateProfile={onUpdateProfile} />
+        ) : tab === 'bossraid' ? (
+          <BossRaidTrackerPanel profile={profile} onUpdateProfile={onUpdateProfile} />
+        ) : tab === 'battlepass' ? (
           <BattlePassTrack profile={profile} onUpdateProfile={onUpdateProfile} />
         ) : tab === 'ugc' ? (
           <GridLevelEditor

@@ -2,7 +2,13 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { useGameEngine, audioController } from '../../sdk';
-import { ThreeStageController, createWetAsphaltMaps, type CameraPreset3D, type QualityLevel3D } from '../../utils/threeStage';
+import {
+  ThreeStageController,
+  createWetAsphaltMaps,
+  MotionRibbonPool3D,
+  type CameraPreset3D,
+  type QualityLevel3D
+} from '../../utils/threeStage';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { inputManager } from '../../services/inputService';
@@ -428,6 +434,7 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
       resetRequested: true
     };
 
+    stageRef.current?.resetStyleRank();
     startWithCountdown(() => {
       audioController.playClick();
     });
@@ -599,6 +606,20 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
     const playerCar = buildSynthSupercar(isSoftwareGl);
     scene.add(playerCar.group);
 
+    // AA Dual Synthwave Taillight Ribbons
+    const tailRibbonL = new MotionRibbonPool3D(scene, {
+      segments: isSoftwareGl ? 8 : 16,
+      radius: 0.14,
+      decayRate: 4.5,
+      color: 0xf43f5e,
+    });
+    const tailRibbonR = new MotionRibbonPool3D(scene, {
+      segments: isSoftwareGl ? 8 : 16,
+      radius: 0.14,
+      decayRate: 4.5,
+      color: 0x22d3ee,
+    });
+
     // Instanced Boost & Drift Trail Particles
     const trailCap = isSoftwareGl ? 36 : 96;
     const trailGeo = new THREE.BoxGeometry(0.14, 0.08, 0.65);
@@ -710,8 +731,31 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
 
     let hudSyncTimer = 0;
     let trailSpawnAcc = 0;
+    let ribbonAcc = 0;
+
+    // Register AA Overdrive Ultimate: Synthwave Hyperdrive + Traffic Shatter
+    stage.setOverdriveHandler(() => {
+      const st = raceStateRef.current;
+      st.boostEnergy = 100;
+      st.shields = Math.min(3, st.shields + 1);
+      st.invulnTimer = Math.max(st.invulnTimer, 2.5);
+      lastBoostShownRef.current = 100;
+      setBoostEnergy(100);
+      setShields(st.shields);
+      for (const tc of trafficPool) {
+        if (tc.z > -95 && tc.z < 10) {
+          stage.debris.spawn(LANES_X[tc.lane], 0.75, tc.z, 10, 0xd946ef, 9.0);
+          tc.z = -190 - Math.random() * 50;
+          tc.scoredNearMiss = false;
+        }
+      }
+      const bonus = 240 * st.combo;
+      updateScore(scoreRef.current + bonus);
+      showToast(`SYNTHWAVE HYPERDRIVE! +${bonus}`);
+    });
 
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       const delta = Math.min(dt, 0.05);
       const st = raceStateRef.current;
 
@@ -767,7 +811,7 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
           w.rotation.x -= worldSpeed * 0.35 * delta;
         });
 
-        // Spawn instanced trail streaks on boost or lane change
+        // Spawn instanced trail streaks & glowing taillight ribbons
         if (activelyBoosting || Math.abs(diffX) > 0.25) {
           trailSpawnAcc += delta;
           if (trailSpawnAcc >= 0.025) {
@@ -775,6 +819,16 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
             spawnTrailPair(st.visualX, activelyBoosting, diffX);
           }
         }
+        ribbonAcc += delta;
+        if (ribbonAcc >= 0.025) {
+          ribbonAcc = 0;
+          tailRibbonL.setColor(activelyBoosting ? 0x22d3ee : 0xf43f5e);
+          tailRibbonR.setColor(activelyBoosting ? 0x22d3ee : 0xd946ef);
+          tailRibbonL.pushPoint(st.visualX - 0.72, 0.46, 1.92);
+          tailRibbonR.pushPoint(st.visualX + 0.72, 0.46, 1.92);
+        }
+        tailRibbonL.update(delta);
+        tailRibbonR.update(delta);
 
         st.distanceAcc += worldSpeed * delta * 0.45;
         if (st.distanceAcc >= 5) {
@@ -791,17 +845,27 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
           if (p.active && Math.abs(p.z) < 2.2 && Math.abs(st.visualX - LANES_X[p.lane]) < 1.3) {
             p.active = false;
             p.mesh.visible = false;
+            stage.registerStyleAction(115, 20, p.type === 'shield' ? 'SYNTH SHIELD' : 'TURBO CELL');
+            stage.triggerImpactJuice({
+              x: st.visualX,
+              y: 0.75,
+              z: 0,
+              colorHex: p.type === 'shield' ? 0x22d3ee : 0xf59e0b,
+              fovKick: 5.5,
+              chromatic: 0.4,
+              shockwaveRadius: 4.5,
+              debrisCount: 8,
+            });
             if (p.type === 'shield') {
               st.shields = Math.min(3, st.shields + 1);
               setShields(st.shields);
-              audioController.playShield();
+              audioController.playSpatialSfx('powerup', st.visualX / 4.5, 1.08);
               showToast('SYNTH SHIELD AKTIF!');
             } else {
               st.boostEnergy = 100;
               lastBoostShownRef.current = 100;
               setBoostEnergy(100);
-              stage.cameraRig.kickFov(6);
-              audioController.playPowerup();
+              audioController.playSpatialSfx('powerup', st.visualX / 4.5, 1.22);
               showToast('TURBO CELL +100%!');
             }
           }
@@ -822,18 +886,29 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
           const dz = Math.abs(tc.z);
 
           if (st.invulnTimer <= 0 && dz < 2.65 && dx < 1.35) {
-            stage.cameraRig.addTrauma(0.65);
+            stage.triggerImpactJuice({
+              x: st.visualX,
+              y: 0.7,
+              z: 0,
+              colorHex: 0xf43f5e,
+              hitStopSec: 0.055,
+              trauma: 0.72,
+              chromatic: 0.9,
+              shockwaveRadius: 5.8,
+              debrisCount: 16,
+            });
             stage.particles.burst(st.visualX, 0.7, 0, isSoftwareGl ? 10 : 28, 0xf43f5e, 7, 1.2, 12);
             if (st.shields > 0) {
               st.shields -= 1;
               st.invulnTimer = 1.5;
               setShields(st.shields);
-              audioController.playExplosion();
+              audioController.playSpatialSfx('explosion', st.visualX / 4.5, 1.0);
               screenShake.trigger('medium');
               showToast('PERISAI MENAHAN BENTURAN!');
               tc.z = -190;
             } else {
-              audioController.playExplosion();
+              stage.triggerFinisherSlowMo(st.visualX, 0.8, 0, 0xf43f5e);
+              audioController.playSpatialSfx('explosion', st.visualX / 4.5, 0.82);
               audioController.playGameOver();
               screenShake.trigger('heavy');
               inputManager.vibrateGamepad(300, 0.9);
@@ -846,14 +921,25 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
             tc.scoredNearMiss = true;
             st.combo = Math.min(8, st.combo + 1);
             setCombo(st.combo);
-            const pts = (activelyBoosting ? 35 : 20) * st.combo;
+            const styleSnap = stage.registerStyleAction(dx < 2.6 ? 135 : 55, dx < 2.6 ? 18 : 8, dx < 2.6 ? 'OUTRUN OVERTAKE!' : 'CLEAN PASS');
+            const pts = Math.round((activelyBoosting ? 35 : 20) * st.combo * styleSnap.multiplier);
             updateScore(scoreRef.current + pts);
             if (dx < 2.6) {
-              audioController.playNearMiss();
+              audioController.playSpatialSfx('combo', st.visualX / 4.5, 1.15);
+              stage.triggerImpactJuice({
+                x: st.visualX,
+                y: 0.5,
+                z: 0,
+                colorHex: 0xfacc15,
+                fovKick: 3.5,
+                chromatic: 0.35,
+                shockwaveRadius: 3.2,
+                debrisCount: 6,
+              });
               stage.spawnFloatingText(`NEAR MISS +${pts}!`, st.visualX, 1.5, 0, '#facc15', { scale: 1.2 });
               showToast(`OVERTAKE DEKAT! +${pts} (x${st.combo})`);
             } else {
-              audioController.playScore();
+              audioController.playSpatialSfx('score', st.visualX / 4.5, 1.02);
               stage.spawnFloatingText(`+${pts}`, st.visualX, 1.4, 0, '#38bdf8', { scale: 0.95 });
             }
           }

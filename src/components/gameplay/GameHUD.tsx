@@ -37,14 +37,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {stats.map(stat => {
         const isEmp = stat.emphasized;
         const cardBg = isEmp 
-          ? 'bg-indigo-950/40 border-indigo-500/25 text-indigo-400' 
-          : 'bg-zinc-950/75 border-white/[0.06] text-white';
+          ? 'bg-indigo-950/92 border-indigo-500/35 text-indigo-300' 
+          : 'bg-zinc-950/92 border-white/10 text-white';
 
         return (
           <div 
             key={stat.id} 
             className={`
-              flex flex-col border backdrop-blur-md rounded-xl transition-all duration-200
+              flex flex-col border rounded-xl transition-colors duration-150 shadow-md
               px-2.5 py-1 sm:px-3.5 sm:py-1.5 min-w-[64px] sm:min-w-[80px]
               ${compact ? 'items-center text-center' : 'items-start'}
               ${cardBg}
@@ -68,7 +68,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {combo > 1 && (
         <div
           key={combo}
-          className="flex flex-col items-center justify-center px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 backdrop-blur-md shadow-lg shadow-amber-500/10 animate-in zoom-in-75 duration-150"
+          className="flex flex-col items-center justify-center px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-xl border border-amber-400/50 bg-zinc-950/92 shadow-lg shadow-amber-500/10 animate-in zoom-in-75 duration-150"
         >
           <span className="text-[9px] sm:text-[10px] font-sans font-bold uppercase tracking-wider text-amber-300 leading-none mb-0.5">
             COMBO

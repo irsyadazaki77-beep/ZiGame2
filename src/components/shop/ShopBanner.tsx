@@ -5,8 +5,8 @@ import { audio } from '../../utils/audio';
 
 interface ShopBannerProps {
   profile: PlayerProfile;
-  tab: 'all' | 'avatars' | 'themes';
-  setTab: (t: 'all' | 'avatars' | 'themes') => void;
+  tab: 'all' | 'avatars' | 'themes' | 'vfx3d';
+  setTab: (t: 'all' | 'avatars' | 'themes' | 'vfx3d') => void;
   onOpenGuide: () => void;
 }
 
@@ -32,7 +32,7 @@ export const ShopBanner: React.FC<ShopBannerProps> = ({
             TOKO KOSMETIK & AVATAR PREMIUM
           </h1>
           <p className="text-xs md:text-sm text-zinc-400 font-sans mt-1 max-w-xl leading-relaxed">
-            Tukarkan koin emas dari hasil skor tinggi permainan Anda dengan Avatar eksklusif dan Tema Warna Lobi kustom!
+            Tukarkan koin emas dari hasil skor tinggi permainan Anda dengan Avatar eksklusif, Tema Warna Lobi, dan Efek Partikel VFX 3D!
           </p>
         </div>
 
@@ -82,6 +82,17 @@ export const ShopBanner: React.FC<ShopBannerProps> = ({
             }`}
           >
             TEMA LOBI
+          </button>
+          <button
+            onClick={() => { audio.playCoin(); setTab('vfx3d'); }}
+            className={`flex-1 sm:flex-initial px-3 sm:px-5 py-2 rounded-xl text-[11px] sm:text-xs font-bold font-display uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+              tab === 'vfx3d'
+                ? 'bg-cyan-600 text-white shadow-lg'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            }`}
+            data-testid="shop-tab-vfx3d"
+          >
+            VFX ARENA 3D
           </button>
         </div>
 

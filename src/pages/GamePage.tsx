@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { GameStats, PlayerProfile, DailyMission } from '../types';
 
@@ -17,23 +17,44 @@ import { screenShake } from '../utils/screenShake';
 import { haptics } from '../utils/haptics';
 
 import { GamePageHeader } from '../components/gamepage/GamePageHeader';
-import { GamePageRightSidebar } from '../components/gamepage/GamePageRightSidebar';
-import { BossModeSpreadsheet } from '../components/gamepage/BossModeSpreadsheet';
 import { MobileTouchControls } from '../components/gamepage/MobileTouchControls';
-import { UnifiedTutorialModal } from '../components/gamepage/UnifiedTutorialModal';
-import { ShareResultModal } from '../components/gamepage/ShareResultModal';
-import { GameNavigationDrawer } from '../components/gamepage/GameNavigationDrawer';
-import { QuickArcadeSettings } from '../components/gamepage/QuickArcadeSettings';
 import { GameHeroCanvas } from '../components/gamepage/GameHeroCanvas';
 import { GameHUDBar } from '../components/gamepage/GameHUDBar';
 import { GameNotFound } from '../components/gamepage/GameNotFound';
 import { FriendChallengeBanner } from '../components/gamepage/FriendChallengeBanner';
-import { CreateFriendChallengeModal } from '../components/gamepage/CreateFriendChallengeModal';
-import { ChallengeReceivedModal } from '../components/gamepage/ChallengeReceivedModal';
-import { ChallengeResultModal } from '../components/gamepage/ChallengeResultModal';
-import { MatchmakingModal } from '../components/multiplayer/MatchmakingModal';
 import { MultiplayerRoom, multiplayerService } from '../services/multiplayerService';
 import { X } from 'lucide-react';
+
+const GamePageRightSidebar = lazy(() =>
+  import('../components/gamepage/GamePageRightSidebar').then((m) => ({ default: m.GamePageRightSidebar }))
+);
+const BossModeSpreadsheet = lazy(() =>
+  import('../components/gamepage/BossModeSpreadsheet').then((m) => ({ default: m.BossModeSpreadsheet }))
+);
+const UnifiedTutorialModal = lazy(() =>
+  import('../components/gamepage/UnifiedTutorialModal').then((m) => ({ default: m.UnifiedTutorialModal }))
+);
+const ShareResultModal = lazy(() =>
+  import('../components/gamepage/ShareResultModal').then((m) => ({ default: m.ShareResultModal }))
+);
+const GameNavigationDrawer = lazy(() =>
+  import('../components/gamepage/GameNavigationDrawer').then((m) => ({ default: m.GameNavigationDrawer }))
+);
+const QuickArcadeSettings = lazy(() =>
+  import('../components/gamepage/QuickArcadeSettings').then((m) => ({ default: m.QuickArcadeSettings }))
+);
+const CreateFriendChallengeModal = lazy(() =>
+  import('../components/gamepage/CreateFriendChallengeModal').then((m) => ({ default: m.CreateFriendChallengeModal }))
+);
+const ChallengeReceivedModal = lazy(() =>
+  import('../components/gamepage/ChallengeReceivedModal').then((m) => ({ default: m.ChallengeReceivedModal }))
+);
+const ChallengeResultModal = lazy(() =>
+  import('../components/gamepage/ChallengeResultModal').then((m) => ({ default: m.ChallengeResultModal }))
+);
+const MatchmakingModal = lazy(() =>
+  import('../components/multiplayer/MatchmakingModal').then((m) => ({ default: m.MatchmakingModal }))
+);
 
 interface GamePageProps {
   games: GameStats[];
@@ -92,16 +113,25 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
   const [roomRole, setRoomRole] = useState<'host' | 'guest'>('host');
   const [sessionScore, setSessionScore] = useState(0);
   const targetBeatenRef = useRef(false);
+  const lastMultiplayerSyncRef = useRef(0);
+  const lastScoreRef = useRef(0);
 
-  // Wrapped Score Update with Challenge milestone detector & 1v1 room sync
+  // Wrapped Score Update with Challenge milestone detector & throttled 1v1 room sync
   const handleScoreUpdateProxy = useCallback((gid: string, score: number) => {
-    setSessionScore(score);
+    lastScoreRef.current = score;
+    if (activeChallenge || isCreateChallengeOpen) {
+      setSessionScore(score);
+    }
     onScoreUpdate(gid, score);
 
     if (activeRoom) {
-      multiplayerService.syncScore(activeRoom.code, roomRole, score, false).then((updated) => {
-        if (updated) setActiveRoom(updated);
-      });
+      const now = performance.now();
+      if (now - lastMultiplayerSyncRef.current >= 350) {
+        lastMultiplayerSyncRef.current = now;
+        multiplayerService.syncScore(activeRoom.code, roomRole, score, false).then((updated) => {
+          if (updated) setActiveRoom(updated);
+        }).catch(() => {});
+      }
     }
 
     if (activeChallenge && score >= activeChallenge.targetScore && !targetBeatenRef.current) {
@@ -111,7 +141,7 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
       haptics.trigger('success');
       showToast('🎯 Target Terlewati!', `Kamu berhasil mengalahkan target skor ${activeChallenge.targetScore.toLocaleString()}!`, 'success', '🏆');
     }
-  }, [activeChallenge, activeRoom, roomRole, onScoreUpdate, showToast]);
+  }, [activeChallenge, isCreateChallengeOpen, activeRoom, roomRole, onScoreUpdate, showToast]);
 
   // Wrapped Game Over with Challenge result check
   const handleGameOverProxy = useCallback((gid: string, score: number, sessionId?: string, sessionDuration?: number) => {
@@ -146,6 +176,7 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
 
   const handleRestart = useCallback(() => {
     targetBeatenRef.current = false;
+    lastScoreRef.current = 0;
     setSessionScore(0);
     setChallengeResultData(null);
     baseRestart();
@@ -184,20 +215,25 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
     return match ? match.id : 'indigo';
   });
 
+  const competitiveInfo = useMemo(
+    () => (activeGame ? competitiveService.getRating(activeGame.id) : undefined),
+    [activeGame]
+  );
+
+  const controls = useMemo(() => ({
+    keys: registryItem?.controls.split(' ') || ['⬆️', '⬇️', '⬅️', '➡️', 'SPASI'],
+    tips: registryItem?.description || 'Gunakan tombol kontrol virtual atau keyboard untuk mengontrol permainan.',
+    controlType: registryItem?.controlType || 'actiononly'
+  }), [registryItem]);
+
   if (!activeGame) {
     return <GameNotFound gameId={gameId} onNavigateHome={() => navigate('/')} />;
   }
 
   const currentAmbient = BACKGROUND_AMBIENTS.find(b => b.id === bgAmbient) || BACKGROUND_AMBIENTS[0];
-  const controls = {
-    keys: registryItem?.controls.split(' ') || ['⬆️', '⬇️', '⬅️', '➡️', 'SPASI'],
-    tips: registryItem?.description || 'Gunakan tombol kontrol virtual atau keyboard untuk mengontrol permainan.',
-    controlType: registryItem?.controlType || 'actiononly'
-  };
 
   const gameLayoutConfig = (gameId && GAME_LAYOUTS[gameId]) || DEFAULT_GAME_LAYOUT;
   const GameComponent = registryItem?.component || null;
-  const competitiveInfo = competitiveService.getRating(activeGame.id);
 
   return (
     <div 
@@ -206,70 +242,86 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
       id="arcade-gamepage-root"
     >
       {/* Boss Mode Overlay Screen */}
-      {isBossMode && <BossModeSpreadsheet onExit={() => setIsBossMode(false)} />}
+      {isBossMode && (
+        <Suspense fallback={null}>
+          <BossModeSpreadsheet onExit={() => setIsBossMode(false)} />
+        </Suspense>
+      )}
 
       {/* Unified Tutorial Modal */}
       {isTutorialOpen && (
-        <UnifiedTutorialModal
-          game={activeGame}
-          onClose={() => setIsTutorialOpen(false)}
-          onStartGame={() => setIsTutorialOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <UnifiedTutorialModal
+            game={activeGame}
+            onClose={() => setIsTutorialOpen(false)}
+            onStartGame={() => setIsTutorialOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Shareable Result Card Modal (when not in challenge mode) */}
       {shareResultData && !challengeResultData && (
-        <ShareResultModal
-          data={shareResultData}
-          onClose={() => setShareResultData(null)}
-        />
+        <Suspense fallback={null}>
+          <ShareResultModal
+            data={shareResultData}
+            onClose={() => setShareResultData(null)}
+          />
+        </Suspense>
       )}
 
       {/* Friend Challenge Modals */}
       {incomingChallenge && (
-        <ChallengeReceivedModal
-          challenge={incomingChallenge}
-          onAccept={handleAcceptChallenge}
-          onDecline={() => setIncomingChallenge(null)}
-        />
+        <Suspense fallback={null}>
+          <ChallengeReceivedModal
+            challenge={incomingChallenge}
+            onAccept={handleAcceptChallenge}
+            onDecline={() => setIncomingChallenge(null)}
+          />
+        </Suspense>
       )}
 
       {isCreateChallengeOpen && (
-        <CreateFriendChallengeModal
-          isOpen={isCreateChallengeOpen}
-          onClose={() => setIsCreateChallengeOpen(false)}
-          activeGame={activeGame}
-          profile={profile}
-          lastScore={sessionScore}
-        />
+        <Suspense fallback={null}>
+          <CreateFriendChallengeModal
+            isOpen={isCreateChallengeOpen}
+            onClose={() => setIsCreateChallengeOpen(false)}
+            activeGame={activeGame}
+            profile={profile}
+            lastScore={sessionScore || lastScoreRef.current}
+          />
+        </Suspense>
       )}
 
       {challengeResultData && (
-        <ChallengeResultModal
-          challenge={challengeResultData.challenge}
-          finalScore={challengeResultData.finalScore}
-          onRetry={handleRestart}
-          onCounterChallenge={() => {
-            setChallengeResultData(null);
-            setIsCreateChallengeOpen(true);
-          }}
-          onClaimBounty={handleClaimChallengeBounty}
-          onClose={() => setChallengeResultData(null)}
-        />
+        <Suspense fallback={null}>
+          <ChallengeResultModal
+            challenge={challengeResultData.challenge}
+            finalScore={challengeResultData.finalScore}
+            onRetry={handleRestart}
+            onCounterChallenge={() => {
+              setChallengeResultData(null);
+              setIsCreateChallengeOpen(true);
+            }}
+            onClaimBounty={handleClaimChallengeBounty}
+            onClose={() => setChallengeResultData(null)}
+          />
+        </Suspense>
       )}
 
       {isMultiplayerOpen && (
-        <MatchmakingModal
-          isOpen={isMultiplayerOpen}
-          onClose={() => setIsMultiplayerOpen(false)}
-          activeGame={activeGame}
-          profile={profile}
-          onRoomJoined={(room, role) => {
-            setActiveRoom(room);
-            setRoomRole(role);
-            handleRestart();
-          }}
-        />
+        <Suspense fallback={null}>
+          <MatchmakingModal
+            isOpen={isMultiplayerOpen}
+            onClose={() => setIsMultiplayerOpen(false)}
+            activeGame={activeGame}
+            profile={profile}
+            onRoomJoined={(room, role) => {
+              setActiveRoom(room);
+              setRoomRole(role);
+              handleRestart();
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Simplified Header Navigation (Hidden in Focus Mode) */}
@@ -285,29 +337,33 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
       )}
 
       {/* Arcade Cabinet adjustments */}
-      <QuickArcadeSettings
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        activeGame={activeGame}
-        games={games}
-        recentlyPlayedIds={recentlyPlayed}
-        onSelectGame={(id) => navigate(`/game/${id}`)}
-        onOpenTutorial={() => setIsTutorialOpen(true)}
-        onOpenChallengeModal={() => setIsCreateChallengeOpen(true)}
-        isMuted={isMuted}
-        onToggleMute={handleToggleMute}
-        isBgmOn={isBgmOn}
-        setIsBgmOn={setIsBgmOn}
-        isCrtFilter={isCrtFilter}
-        setIsCrtFilter={setIsCrtFilter}
-        bgAmbient={bgAmbient}
-        setBgAmbient={setBgAmbient}
-        backgroundAmbients={BACKGROUND_AMBIENTS}
-        isFullscreen={isFullscreen}
-        toggleFullscreen={toggleFullscreen}
-        isFocusMode={isFocusMode}
-        setIsFocusMode={setIsFocusMode}
-      />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <QuickArcadeSettings
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            activeGame={activeGame}
+            games={games}
+            recentlyPlayedIds={recentlyPlayed}
+            onSelectGame={(id) => navigate(`/game/${id}`)}
+            onOpenTutorial={() => setIsTutorialOpen(true)}
+            onOpenChallengeModal={() => setIsCreateChallengeOpen(true)}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
+            isBgmOn={isBgmOn}
+            setIsBgmOn={setIsBgmOn}
+            isCrtFilter={isCrtFilter}
+            setIsCrtFilter={setIsCrtFilter}
+            bgAmbient={bgAmbient}
+            setBgAmbient={setBgAmbient}
+            backgroundAmbients={BACKGROUND_AMBIENTS}
+            isFullscreen={isFullscreen}
+            toggleFullscreen={toggleFullscreen}
+            isFocusMode={isFocusMode}
+            setIsFocusMode={setIsFocusMode}
+          />
+        </Suspense>
+      )}
 
       {/* Main Single-Focus Hero Stage Layout */}
       <div className="flex-1 flex min-h-0 w-full overflow-hidden relative" id="gamepage-viewport-columns">
@@ -410,12 +466,14 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
                 >
                   <X size={16} />
                 </button>
-                <GameNavigationDrawer
-                  currentGame={activeGame}
-                  allGames={games}
-                  recentlyPlayedIds={recentlyPlayed}
-                  onSelectGame={(id) => navigate(`/game/${id}`)}
-                />
+                <Suspense fallback={null}>
+                  <GameNavigationDrawer
+                    currentGame={activeGame}
+                    allGames={games}
+                    recentlyPlayedIds={recentlyPlayed}
+                    onSelectGame={(id) => navigate(`/game/${id}`)}
+                  />
+                </Suspense>
               </div>
             </div>
           )}
@@ -423,17 +481,19 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
 
         {/* Right Community & Leaderboard Sidebar (Drawer toggleable) */}
         {!isFocusMode && isSidebarOpen && (
-          <GamePageRightSidebar
-            activeGame={activeGame}
-            profile={profile}
-            dailyMissions={dailyMissions}
-            currentAmbient={currentAmbient}
-            activeTab={activeTab}
-            setActiveTab={setActiveTab}
-            mobileTab={isSidebarOpen ? 'community' : mobileTab}
-            isTheatreMode={false}
-            isFullscreen={isFullscreen}
-          />
+          <Suspense fallback={null}>
+            <GamePageRightSidebar
+              activeGame={activeGame}
+              profile={profile}
+              dailyMissions={dailyMissions}
+              currentAmbient={currentAmbient}
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              mobileTab={isSidebarOpen ? 'community' : mobileTab}
+              isTheatreMode={false}
+              isFullscreen={isFullscreen}
+            />
+          </Suspense>
         )}
       </div>
     </div>

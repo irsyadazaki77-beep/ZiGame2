@@ -115,6 +115,7 @@ export const GridLevelEditor: React.FC<GridLevelEditorProps> = ({ authorName, on
               onChange={(e) => setTargetGame(e.target.value)}
               className="px-3.5 py-2 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-mono font-bold text-text-primary focus:outline-hidden focus:border-indigo-500"
             >
+              <option value="brick-breaker">Brick Neon 3D</option>
               <option value="maze-runner">Maze Runner 3D</option>
               <option value="world-box">World Box Sandbox 3D</option>
               <option value="snake">Pixel Snake 3D</option>

@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
-import { Sparkles, Lock, Check, Crown, Shield, Gift } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Sparkles, Lock, Check, Crown, Gift, Layers, Zap } from 'lucide-react';
 import { PlayerProfile } from '../../types';
 import {
   BATTLE_PASS_SEASON_META,
   BATTLE_PASS_TIERS,
   BattlePassReward,
   computeBattlePassProgress,
+  getClaimableBattlePassRewards,
   getClaimedBattlePassRewardIds,
+  getPrestigeBonusRewards,
   isCyberPassPremiumUnlocked,
   markBattlePassRewardClaimed,
   unlockCyberPassPremium,
 } from '../../config/battlePassConfig';
+import { economyService } from '../../services/economyService';
 import { audioController } from '../../sdk/audioController';
 import { useToast } from '../../utils/ToastContext';
 
@@ -19,113 +22,254 @@ interface BattlePassTrackProps {
   onUpdateProfile: (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => void;
 }
 
+function applyRewardToProfile(prev: PlayerProfile, reward: BattlePassReward): PlayerProfile {
+  const next: PlayerProfile = { ...prev };
+  if (reward.type === 'coins' && typeof reward.value === 'number') {
+    next.coins = (prev.coins || 0) + reward.value;
+  } else if (reward.type === 'avatar' && typeof reward.value === 'string') {
+    const avs = prev.unlockedAvatars || [];
+    next.unlockedAvatars = avs.includes(reward.value) ? avs : [...avs, reward.value];
+    next.avatar = reward.value;
+  } else if (reward.type === 'theme' && typeof reward.value === 'string') {
+    const ths = prev.unlockedThemes || [];
+    next.unlockedThemes = ths.includes(reward.value) ? ths : [...ths, reward.value];
+    next.colorTheme = reward.value;
+  } else if (reward.type === 'banner' && typeof reward.value === 'string') {
+    const banners = prev.unlockedBanners || ['banner_obsidian_grid'];
+    next.unlockedBanners = banners.includes(reward.value) ? banners : [...banners, reward.value];
+    next.selectedBanner = reward.value;
+  } else if (reward.type === 'badge' && typeof reward.value === 'string') {
+    const badges = prev.rareBadges || ['badge_first_step'];
+    next.rareBadges = badges.includes(reward.value) ? badges : [...badges, reward.value];
+  } else if (reward.type === 'title' && typeof reward.value === 'string') {
+    next.selectedTitle = reward.value;
+  }
+  return next;
+}
+
 export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpdateProfile }) => {
   const { showToast } = useToast();
-  const [claimedIds, setClaimedIds] = useState<string[]>(() => getClaimedBattlePassRewardIds());
-  const [isPremium, setIsPremium] = useState<boolean>(() => isCyberPassPremiumUnlocked());
-  const [pageRange, setPageRange] = useState<number>(0); // 0: 1-10, 1: 11-20, 2: 21-30, 3: 31-40, 4: 41-50
+  const [localClaimedIds, setLocalClaimedIds] = useState<string[]>(() =>
+    getClaimedBattlePassRewardIds(profile)
+  );
+  const [localPremium, setLocalPremium] = useState<boolean>(() =>
+    isCyberPassPremiumUnlocked(profile)
+  );
+  const [pageRange, setPageRange] = useState<number>(0);
+  const [isBusy, setIsBusy] = useState<boolean>(false);
 
-  const progress = computeBattlePassProgress(profile.xp || 0);
-  const visibleTiers = BATTLE_PASS_TIERS.slice(pageRange * 10, (pageRange + 1) * 10);
+  const claimedIds = useMemo(
+    () => Array.from(new Set([...localClaimedIds, ...(profile.claimedBattlePassIds || [])])),
+    [localClaimedIds, profile.claimedBattlePassIds]
+  );
+  const isPremium = Boolean(localPremium || profile.battlePassPremium);
 
-  const handleUnlockPremium = () => {
+  const progress = useMemo(() => computeBattlePassProgress(profile.xp || 0), [profile.xp]);
+  const visibleTiers = useMemo(
+    () => BATTLE_PASS_TIERS.slice(pageRange * 10, (pageRange + 1) * 10),
+    [pageRange]
+  );
+
+  const bonusRewards = useMemo(
+    () => getPrestigeBonusRewards(Math.max(5, progress.prestigeBonusTiers + 1)),
+    [progress.prestigeBonusTiers]
+  );
+
+  const claimableRewards = useMemo(
+    () => getClaimableBattlePassRewards({ ...profile, claimedBattlePassIds: claimedIds, battlePassPremium: isPremium }),
+    [profile, claimedIds, isPremium]
+  );
+
+  const handleUnlockPremium = async () => {
+    if (isBusy || isPremium) return;
     const cost = BATTLE_PASS_SEASON_META.premiumUnlockCostCoins;
     if ((profile.coins || 0) < cost) {
       audioController.playHit();
-      showToast('Koin Kurang', `Dibutuhkan ${cost}🪙 untuk membuka Cyber Pass Premium.`, 'error');
+      showToast('Koin Kurang', `Dibutuhkan ${cost} koin untuk membuka Cyber Pass Season 3.`, 'error');
       return;
     }
 
-    audioController.playLevelUp();
-    unlockCyberPassPremium();
-    setIsPremium(true);
-    onUpdateProfile((prev) => ({
-      ...prev,
-      coins: Math.max(0, (prev.coins || 0) - cost),
-    }));
-    showToast('Cyber Pass Aktif!', 'Jalur hadiah Cyber Pass Season 2 (50 Tier) resmi terbuka!', 'success', '👑');
+    setIsBusy(true);
+    try {
+      const res = await economyService.buyItem('cyber_pass_s3_premium');
+      if (!res.success && !res.message?.toLowerCase().includes('sudah')) {
+        audioController.playHit();
+        showToast('Gagal Membuka Pass', res.message || 'Transaksi tidak dapat diproses.', 'error');
+        return;
+      }
+
+      audioController.playLevelUp();
+      unlockCyberPassPremium();
+      setLocalPremium(true);
+      onUpdateProfile((prev) => ({
+        ...prev,
+        coins: typeof res.remainingCoins === 'number' ? res.remainingCoins : Math.max(0, (prev.coins || 0) - cost),
+        battlePassPremium: true,
+      }));
+      showToast('Cyber Pass S3 Aktif', 'Jalur hadiah Neon Ascension (50 Tier) resmi terbuka.', 'success', '👑');
+    } finally {
+      setIsBusy(false);
+    }
   };
 
-  const handleClaimReward = (reward: BattlePassReward) => {
+  const handleClaimReward = async (reward: BattlePassReward) => {
+    if (isBusy) return;
     if (claimedIds.includes(reward.id)) return;
-    if (progress.currentTier < reward.tier) return;
-    if (reward.track === 'cyber' && !isPremium) return;
+    if (reward.track === 'prestige') {
+      if (progress.currentTier < 50 || 50 + progress.prestigeBonusTiers < reward.tier) return;
+    } else {
+      if (progress.currentTier < reward.tier) return;
+      if (reward.track === 'cyber' && !isPremium) return;
+    }
 
-    audioController.playCoin();
-    const updated = markBattlePassRewardClaimed(reward.id);
-    setClaimedIds(updated);
+    setIsBusy(true);
+    try {
+      const ecoRes = await economyService.claimReward(reward.id, 'battle_pass', profile.name);
+      audioController.playCoin();
 
-    onUpdateProfile((prev) => {
-      const next = { ...prev };
-      if (reward.type === 'coins' && typeof reward.value === 'number') {
-        next.coins = (prev.coins || 0) + reward.value;
-      } else if (reward.type === 'avatar' && typeof reward.value === 'string') {
-        const avs = prev.unlockedAvatars || [];
-        next.unlockedAvatars = avs.includes(reward.value) ? avs : [...avs, reward.value];
-        next.avatar = reward.value;
-      } else if (reward.type === 'theme' && typeof reward.value === 'string') {
-        const ths = prev.unlockedThemes || [];
-        next.unlockedThemes = ths.includes(reward.value) ? ths : [...ths, reward.value];
-        next.colorTheme = reward.value;
+      const updatedClaimed = markBattlePassRewardClaimed(reward.id);
+      setLocalClaimedIds(updatedClaimed);
+
+      onUpdateProfile((prev) => {
+        const applied = applyRewardToProfile(prev, reward);
+        const mergedClaimed = Array.from(
+          new Set([...(prev.claimedBattlePassIds || []), ...updatedClaimed, reward.id])
+        );
+        return {
+          ...applied,
+          coins:
+            ecoRes.success && typeof ecoRes.newBalance === 'number' && reward.type === 'coins'
+              ? ecoRes.newBalance
+              : applied.coins,
+          claimedBattlePassIds: mergedClaimed,
+          battlePassPremium: isPremium || prev.battlePassPremium,
+        };
+      });
+
+      showToast('Hadiah Tier Diklaim', `Tier ${reward.tier}: ${reward.name} ditambahkan ke akun.`, 'success', reward.icon);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleClaimAll = async () => {
+    if (isBusy || claimableRewards.length === 0) return;
+    setIsBusy(true);
+    try {
+      let latestCoins: number | undefined;
+      for (const reward of claimableRewards) {
+        const res = await economyService.claimReward(reward.id, 'battle_pass', profile.name);
+        if (res.success && typeof res.newBalance === 'number') {
+          latestCoins = res.newBalance;
+        }
       }
-      return next;
-    });
 
-    showToast('Hadiah Tier Diklaim!', `Tier ${reward.tier}: ${reward.name} telah ditambahkan!`, 'success', reward.icon);
+      const batchIds = claimableRewards.map((r) => r.id);
+      const updatedClaimed = markBattlePassRewardClaimed(batchIds);
+      setLocalClaimedIds(updatedClaimed);
+      audioController.playWin();
+
+      onUpdateProfile((prev) => {
+        let next = { ...prev };
+        for (const reward of claimableRewards) {
+          next = applyRewardToProfile(next, reward);
+        }
+        return {
+          ...next,
+          coins: typeof latestCoins === 'number' ? latestCoins : next.coins,
+          claimedBattlePassIds: Array.from(new Set([...(prev.claimedBattlePassIds || []), ...updatedClaimed])),
+          battlePassPremium: isPremium || prev.battlePassPremium,
+        };
+      });
+
+      showToast(
+        'Semua Hadiah Diklaim',
+        `${claimableRewards.length} hadiah Season 3 berhasil ditambahkan ke inventori.`,
+        'success',
+        '💠'
+      );
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   return (
     <div className="space-y-5" data-testid="battle-pass-track">
-      {/* Season 2 Cyber Pass Header */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-surface-card border border-border-subtle flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+      {/* Season 3: Neon Ascension Header */}
+      <div className="p-5 sm:p-6 rounded-3xl bg-surface-card border border-border-subtle flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 text-[10px] font-mono font-bold uppercase">
-              50 TIERS • SEASON 2
-            </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-cyan-400">
+            <span className="font-bold tracking-wider uppercase">Season 3</span>
+            <span aria-hidden="true" className="text-text-muted">·</span>
+            <span className="text-text-secondary tabular-nums">50 Core Tiers + Prestige Loop</span>
             {isPremium && (
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-mono font-bold uppercase flex items-center gap-1">
-                <Crown size={11} /> CYBER PASS AKTIF
-              </span>
+              <>
+                <span aria-hidden="true" className="text-text-muted">·</span>
+                <span className="text-amber-400 font-bold inline-flex items-center gap-1">
+                  <Crown size={12} /> Cyber Pass Aktif
+                </span>
+              </>
             )}
           </div>
-          <h2 className="text-lg sm:text-xl font-display font-black text-text-primary uppercase tracking-wider">
+          <h2 className="text-lg sm:text-2xl font-display font-black text-text-primary uppercase tracking-wide">
             {BATTLE_PASS_SEASON_META.name}
           </h2>
-          <p className="text-xs text-text-secondary max-w-xl">
-            Kumpulkan XP dari setiap permainan dan tantangan harian untuk membuka 50 tier kosmetik holografis, tema neon, dan bonus koin.
+          <p className="text-xs sm:text-sm text-text-secondary max-w-2xl">
+            Kumpulkan XP dari setiap arena 3D, Boss Raid, dan misi harian untuk membuka banner profil holografis, lencana langka, tema neon, dan bonus Overclock Tier 51+.
           </p>
         </div>
 
-        {/* Current Tier Progress & Premium Upgrade */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
-          <div className="px-4 py-3 rounded-2xl bg-surface-subtle border border-border-subtle min-w-[180px]">
-            <div className="flex items-center justify-between text-xs font-mono font-bold mb-1">
-              <span className="text-indigo-400">TIER {progress.currentTier} / 50</span>
-              <span className="text-text-secondary">{progress.currentTierXp}/{progress.nextTierXp} XP</span>
+        {/* Tier Progress & Actions */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto shrink-0">
+          <div className="px-4 py-3 rounded-2xl bg-surface-subtle border border-border-subtle min-w-[205px]">
+            <div className="flex items-center justify-between text-xs font-mono font-bold mb-1.5 tabular-nums">
+              <span className="text-cyan-400">
+                TIER {progress.currentTier} / {BATTLE_PASS_SEASON_META.maxTier}
+              </span>
+              <span className="text-text-secondary">
+                {progress.currentTierXp}/{progress.nextTierXp} XP
+              </span>
             </div>
             <div className="w-full h-2 rounded-full bg-surface-sunken overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 rounded-full transition-all duration-300"
+                className="h-full bg-gradient-to-r from-cyan-400 to-indigo-500 rounded-full transition-all duration-300"
                 style={{ width: `${progress.progressPercent}%` }}
               />
             </div>
+            {progress.prestigeBonusTiers > 0 && (
+              <div className="mt-1.5 text-[11px] font-mono text-amber-400 tabular-nums">
+                Overclock Bonus: +{progress.prestigeBonusTiers} Tier
+              </div>
+            )}
           </div>
+
+          {claimableRewards.length > 0 && (
+            <button
+              onClick={handleClaimAll}
+              disabled={isBusy}
+              data-testid="bp-claim-all-btn"
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <Zap size={14} />
+              <span>Klaim Semua ({claimableRewards.length})</span>
+            </button>
+          )}
 
           {!isPremium && (
             <button
               onClick={handleUnlockPremium}
-              className="px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 cursor-pointer active:scale-95 transition"
+              disabled={isBusy}
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 cursor-pointer active:scale-95 transition whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Crown size={15} />
-              <span>Buka Cyber Pass ({BATTLE_PASS_SEASON_META.premiumUnlockCostCoins}🪙)</span>
+              <span>Buka Cyber Pass ({BATTLE_PASS_SEASON_META.premiumUnlockCostCoins} 🪙)</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Tier Range Pagination Pills (1-10, 11-20, 21-30, 31-40, 41-50) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* Tier Range Segmented Filter */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {[0, 1, 2, 3, 4].map((idx) => {
           const start = idx * 10 + 1;
           const end = (idx + 1) * 10;
@@ -137,9 +281,9 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
                 audioController.playClick();
                 setPageRange(idx);
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer shrink-0 border ${
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0 border tabular-nums ${
                 active
-                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
                   : 'bg-surface-card text-text-secondary hover:text-text-primary border-border-subtle'
               }`}
             >
@@ -149,7 +293,7 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
         })}
       </div>
 
-      {/* Tiers Grid */}
+      {/* Core 50 Tiers Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {visibleTiers.map((item) => {
           const isUnlocked = progress.currentTier >= item.tier;
@@ -161,16 +305,16 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
               key={item.tier}
               className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition ${
                 isUnlocked
-                  ? 'bg-surface-card border-indigo-500/40 shadow-sm'
+                  ? 'bg-surface-card border-cyan-500/35'
                   : 'bg-surface-card/60 border-border-subtle opacity-80'
               }`}
             >
               {/* Tier Header */}
-              <div className="flex items-center justify-between border-b border-border-subtle pb-2">
+              <div className="flex items-center justify-between border-b border-border-subtle pb-2 tabular-nums">
                 <span className="font-display font-black text-xs text-text-primary">
                   TIER {item.tier}
                 </span>
-                <span className="text-[10px] font-mono text-text-muted">
+                <span className="text-[11px] font-mono text-text-muted">
                   {item.requiredXp} XP
                 </span>
               </div>
@@ -178,19 +322,19 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
               {/* Free Track Reward */}
               <div className="p-2.5 rounded-xl bg-surface-subtle border border-border-subtle space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-mono font-bold uppercase text-text-muted flex items-center gap-1">
+                  <span className="text-[10px] font-mono font-bold uppercase text-text-muted flex items-center gap-1">
                     <Gift size={10} /> Free Pass
                   </span>
                   {freeClaimed && <Check size={12} className="text-emerald-400" />}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">{item.freeReward.icon}</span>
+                  <span className="text-lg shrink-0">{item.freeReward.icon}</span>
                   <span className="text-xs font-bold text-text-primary truncate">{item.freeReward.name}</span>
                 </div>
                 <button
-                  disabled={!isUnlocked || freeClaimed}
+                  disabled={!isUnlocked || freeClaimed || isBusy}
                   onClick={() => handleClaimReward(item.freeReward)}
-                  className={`w-full py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition ${
+                  className={`w-full py-1.5 rounded-lg text-[10px] font-mono font-bold uppercase transition whitespace-nowrap ${
                     freeClaimed
                       ? 'bg-emerald-500/10 text-emerald-400 cursor-default'
                       : isUnlocked
@@ -205,7 +349,7 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
               {/* Cyber Pass Track Reward */}
               <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/25 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-mono font-bold uppercase text-amber-400 flex items-center gap-1">
+                  <span className="text-[10px] font-mono font-bold uppercase text-amber-400 flex items-center gap-1">
                     <Sparkles size={10} /> Cyber Pass
                   </span>
                   {!isPremium ? (
@@ -215,13 +359,13 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">{item.cyberReward.icon}</span>
+                  <span className="text-lg shrink-0">{item.cyberReward.icon}</span>
                   <span className="text-xs font-bold text-text-primary truncate">{item.cyberReward.name}</span>
                 </div>
                 <button
-                  disabled={!isUnlocked || !isPremium || cyberClaimed}
+                  disabled={!isUnlocked || !isPremium || cyberClaimed || isBusy}
                   onClick={() => handleClaimReward(item.cyberReward)}
-                  className={`w-full py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition ${
+                  className={`w-full py-1.5 rounded-lg text-[10px] font-mono font-bold uppercase transition whitespace-nowrap ${
                     cyberClaimed
                       ? 'bg-emerald-500/10 text-emerald-400 cursor-default'
                       : isUnlocked && isPremium
@@ -241,6 +385,61 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
             </div>
           );
         })}
+      </div>
+
+      {/* Prestige Bonus Loop Section (Tier 51+) */}
+      <div className="p-5 rounded-3xl bg-surface-card border border-border-subtle space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase">
+              <Layers size={13} />
+              <span>Prestige Overclock Track (Tier 51+)</span>
+            </div>
+            <p className="text-xs text-text-secondary">
+              Setiap {BATTLE_PASS_SEASON_META.prestigeBonusXpPerTier} XP tambahan setelah Tier 50 membuka bonus {BATTLE_PASS_SEASON_META.prestigeBonusCoins} koin secara berulang.
+            </p>
+          </div>
+          <div className="text-xs font-mono text-text-secondary tabular-nums">
+            Terbuka: <span className="font-bold text-cyan-400">{progress.prestigeBonusTiers}</span> Tier Bonus ({progress.bonusTierProgressPercent}%)
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+          {bonusRewards.map((bonus) => {
+            const isUnlocked = progress.currentTier >= 50 && 50 + progress.prestigeBonusTiers >= bonus.tier;
+            const claimed = claimedIds.includes(bonus.id);
+            return (
+              <div
+                key={bonus.id}
+                className={`p-3.5 rounded-2xl border flex flex-col justify-between gap-2.5 ${
+                  isUnlocked ? 'bg-surface-subtle border-amber-500/35' : 'bg-surface-subtle/60 border-border-subtle opacity-75'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                  <span className="font-black text-amber-400">TIER {bonus.tier}</span>
+                  {claimed && <Check size={12} className="text-emerald-400" />}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-lg">{bonus.icon}</span>
+                  <span className="text-xs font-bold text-text-primary truncate">{bonus.name}</span>
+                </div>
+                <button
+                  disabled={!isUnlocked || claimed || isBusy}
+                  onClick={() => handleClaimReward(bonus)}
+                  className={`w-full py-1.5 rounded-lg text-[10px] font-mono font-bold uppercase transition whitespace-nowrap ${
+                    claimed
+                      ? 'bg-emerald-500/10 text-emerald-400 cursor-default'
+                      : isUnlocked
+                        ? 'bg-amber-500 hover:bg-amber-400 text-zinc-950 cursor-pointer'
+                        : 'bg-surface-sunken text-text-muted cursor-not-allowed'
+                  }`}
+                >
+                  {claimed ? 'Diklaim' : isUnlocked ? 'Klaim Bonus' : 'Capai Tier 50+'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

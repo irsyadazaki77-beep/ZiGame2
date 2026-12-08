@@ -44,10 +44,10 @@ export function useGameSession(
     if (activeGameId) {
       telemetryService.recordGameStart(activeGameId, inputManager.getActiveSource());
       let isMounted = true;
-      setIsStartingSession(true);
       setSessionError(null);
-      
+
       if (isRankedMode) {
+        setIsStartingSession(true);
         competitiveService.startRankedSession(activeGameId).then((res) => {
           if (!isMounted) return;
           if (res && res.sessionId) {
@@ -55,7 +55,7 @@ export function useGameSession(
             sessionStartTimeRef.current = res.startTime || Date.now();
             setIsStartingSession(false);
           } else {
-            setSessionError('Gagal memulai sesi Ranked. Silakan coba lagi.');
+            setSessionError('Gagal memulai sesi Ranked. Pastikan Anda sudah masuk akun Cloud.');
             setIsRankedMode(false);
             setIsStartingSession(false);
           }
@@ -69,14 +69,11 @@ export function useGameSession(
         scoreService.startSession(activeGameId).then((res) => {
           if (!isMounted) return;
           if (res && res.sessionId) {
-             currentSessionIdRef.current = res.sessionId;
-             sessionStartTimeRef.current = res.startTime || Date.now();
+            currentSessionIdRef.current = res.sessionId;
+            sessionStartTimeRef.current = res.startTime || Date.now();
           }
-          setIsStartingSession(false);
         }).catch(() => {
-          if (!isMounted) return;
-          setSessionError('Gagal memulai sesi.');
-          setIsStartingSession(false);
+          // Guest or offline fallback active; casual play continues seamlessly
         });
       }
       return () => { isMounted = false; };

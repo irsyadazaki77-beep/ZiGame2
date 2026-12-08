@@ -11,6 +11,7 @@ export type AppErrorCode =
   | 'CHUNK_LOAD_ERROR'
   | 'INVALID_CACHE'
   | 'RATE_LIMIT'
+  | 'PERMISSION_DENIED'
   | 'VALIDATION_ERROR'
   | 'UNKNOWN_ERROR';
 
@@ -40,14 +41,48 @@ export interface RetryOptions {
 export function classifyError(error: unknown): AppError {
   if (error instanceof AppError) return error;
 
-  const errString = String(error).toLowerCase();
+  const rawCode = String((error as any)?.code || '').toLowerCase();
+  const rawStatus = Number((error as any)?.status || 0);
   const errMsg = (error as any)?.message || String(error);
+  const errString = `${rawCode} ${String(error)} ${errMsg}`.toLowerCase();
+
+  if (
+    rawStatus === 403 ||
+    rawCode.includes('permission-denied') ||
+    errString.includes('permission-denied') ||
+    errString.includes('missing or insufficient permissions') ||
+    errString.includes('forbidden')
+  ) {
+    return new AppError('Akses ditolak atau izin tidak mencukupi.', 'PERMISSION_DENIED', false, error);
+  }
+
+  if (
+    rawStatus === 401 ||
+    rawCode.includes('unauthenticated') ||
+    rawCode.includes('auth/id-token-expired') ||
+    errString.includes('unauthenticated') ||
+    errString.includes('unauthorized') ||
+    errString.includes('auth/id-token-expired')
+  ) {
+    return new AppError('Sesi autentikasi Anda telah berakhir.', 'AUTH_EXPIRED', false, error);
+  }
+
+  if (
+    rawStatus === 400 ||
+    rawStatus === 404 ||
+    rawCode.includes('invalid-argument') ||
+    rawCode.includes('failed-precondition') ||
+    errString.includes('invalid-argument') ||
+    errString.includes('failed-precondition')
+  ) {
+    return new AppError(errMsg || 'Permintaan tidak valid atau prasyarat belum terpenuhi.', 'VALIDATION_ERROR', false, error);
+  }
 
   if (errString.includes('failed to fetch') || errString.includes('network') || errString.includes('offline')) {
     return new AppError('Koneksi jaringan terputus atau tidak stabil.', 'NETWORK_ERROR', true, error);
   }
 
-  if (errString.includes('429') || errString.includes('rate limit') || errString.includes('too many requests')) {
+  if (rawStatus === 429 || errString.includes('429') || errString.includes('rate limit') || errString.includes('too many requests')) {
     return new AppError('Terlalu banyak permintaan. Silakan tunggu sejenak.', 'RATE_LIMIT', true, error);
   }
 
@@ -55,15 +90,48 @@ export function classifyError(error: unknown): AppError {
     return new AppError('Waktu permintaan habis (timeout).', 'API_TIMEOUT', true, error);
   }
 
-  if (errString.includes('401') || errString.includes('unauthorized') || errString.includes('auth/id-token-expired')) {
-    return new AppError('Sesi autentikasi Anda telah berakhir.', 'AUTH_EXPIRED', false, error);
-  }
-
   if (errString.includes('dynamically imported module') || errString.includes('chunkloaderror')) {
     return new AppError('Gagal memuat modul aplikasi terbaru. Silakan refresh halaman.', 'CHUNK_LOAD_ERROR', true, error);
   }
 
   return new AppError(errMsg || 'Terjadi kesalahan sistem yang tidak terduga.', 'UNKNOWN_ERROR', false, error);
+}
+
+export async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs = 7000, signal: externalSignal, ...fetchInit } = init;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(input, { ...fetchInit, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new AppError('Waktu permintaan habis (timeout).', 'API_TIMEOUT', true, err);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 /**

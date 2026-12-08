@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { isFirebaseReady, auth, provider, signInWithPopup, fbSignOut, onAuthStateChanged } from '../services/firebase';
 import { authService } from '../services/authService';
 import { logger } from '../utils/logger';
+import { fetchWithTimeout } from '../utils/resilience';
 
 export type AuthMode = 'cloud' | 'guest';
 
@@ -38,6 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
+    let activeVerifyController: AbortController | null = null;
 
     if (!isFirebaseReady() || !auth) {
       const activeUser = localStorage.getItem('zigame_active_user');
@@ -61,25 +63,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser: any) => {
       if (!isMounted) return;
+      activeVerifyController?.abort();
+      activeVerifyController = null;
 
       if (fbUser) {
         try {
           const tokenResult = await fbUser.getIdTokenResult();
           const hasAdminClaim = Boolean(tokenResult?.claims?.admin === true || tokenResult?.claims?.role === 'admin');
-
-          let serverIsAdmin = hasAdminClaim;
-          try {
-            const token = tokenResult.token;
-            const res = await fetch('/api/admin/verify', {
-              headers: { Authorization: `Bearer ${token}` }
-            });
-            if (res.ok) {
-              const data = await res.json();
-              serverIsAdmin = Boolean(data.isAdmin);
-            }
-          } catch {
-            // fallback to token claim
-          }
 
           const authUser: AuthUser = {
             uid: fbUser.uid,
@@ -88,14 +78,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             photoURL: fbUser.photoURL || null,
             isAnonymous: Boolean(fbUser.isAnonymous),
             isFirebase: true,
-            isAdmin: serverIsAdmin
+            isAdmin: hasAdminClaim
           };
 
           if (isMounted) {
             setUser(authUser);
             localStorage.setItem('zigame_active_user', fbUser.uid);
             localStorage.setItem('zigame_auth_mode', 'cloud');
+            setLoading(false);
           }
+
+          // Background non-blocking admin verification with timeout
+          const token = tokenResult?.token;
+          if (token && isMounted) {
+            const verifyController = new AbortController();
+            activeVerifyController = verifyController;
+            fetchWithTimeout('/api/admin/verify', {
+              headers: { Authorization: `Bearer ${token}` },
+              timeoutMs: 4000,
+              signal: verifyController.signal
+            })
+              .then(async (res) => {
+                if (!res.ok || !isMounted) return;
+                const data = await res.json();
+                const verifiedAdmin = Boolean(data.isAdmin);
+                if (isMounted && verifiedAdmin !== hasAdminClaim) {
+                  setUser((prev) =>
+                    prev && prev.uid === fbUser.uid ? { ...prev, isAdmin: verifiedAdmin } : prev
+                  );
+                }
+              })
+              .catch(() => {
+                // Keep token-claim fallback cleanly on timeout or offline state
+              });
+          }
+          return;
         } catch (err) {
           logger.warn('Error reading auth state token claims', { error: err });
           if (isMounted) {
@@ -136,6 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       isMounted = false;
+      activeVerifyController?.abort();
       unsubscribe();
     };
   }, []);

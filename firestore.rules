@@ -9,7 +9,7 @@ service cloud.firestore {
 
     // Primitive Helpers & Hardened Guards
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function incoming() {
       return request.resource.data;
@@ -20,13 +20,18 @@ service cloud.firestore {
     function isSignedIn() {
       return request.auth != null;
     }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId && isValidId(userId);
     }
 
-    // Strict Custom Claims Admin Authority (no hardcoded personal emails)
+    // Multi-signal Admin Authority: trusted DB admin record, verified bootstrapped admin email, or signed custom claim
     function isAdmin() {
       return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'zakiirsyad554@gmail.com' && request.auth.token.email_verified == true) ||
         request.auth.token.admin == true ||
         request.auth.token.role == 'admin'
       );
@@ -40,35 +45,91 @@ service cloud.firestore {
       );
     }
 
+    // Strict Validation Blueprint for User Cloud Sync Document (anti-shadow-field & anti-oversize)
     function isValidUser(data) {
       return data.keys().hasAll(['profile'])
+        && data.keys().hasOnly([
+          'schemaVersion',
+          'revision',
+          'updatedAt',
+          'lastSyncedAt',
+          'userId',
+          'deviceId',
+          'profile',
+          'games',
+          'achievements',
+          'missions',
+          'recentlyPlayed'
+        ])
+        && (!('userId' in data) || (data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128))
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128))
+        && (!('schemaVersion' in data) || (data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 1000))
+        && (!('revision' in data) || (data.revision is number && data.revision >= 0))
+        && (!('updatedAt' in data) || (data.updatedAt is number && data.updatedAt > 0))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is number && data.lastSyncedAt > 0))
         && data.profile is map
         && data.profile.keys().hasAll(['name'])
+        && !data.profile.keys().hasAny(['isAdmin', 'isBanned', 'verifiedBalance', 'role'])
         && data.profile.name is string
         && data.profile.name.size() >= 1
         && data.profile.name.size() <= 64
+        && (!('avatar' in data.profile) || (data.profile.avatar is string && data.profile.avatar.size() <= 32))
+        && (!('colorTheme' in data.profile) || (data.profile.colorTheme is string && data.profile.colorTheme.size() <= 32))
         && (!('coins' in data.profile) || (data.profile.coins is number && data.profile.coins >= 0))
         && (!('unlockedAvatars' in data.profile) || (data.profile.unlockedAvatars is list && data.profile.unlockedAvatars.size() <= 64))
-        && (!('unlockedThemes' in data.profile) || (data.profile.unlockedThemes is list && data.profile.unlockedThemes.size() <= 64));
+        && (!('unlockedThemes' in data.profile) || (data.profile.unlockedThemes is list && data.profile.unlockedThemes.size() <= 64))
+        && (!('selectedTitle' in data.profile) || (data.profile.selectedTitle is string && data.profile.selectedTitle.size() <= 64))
+        && (!('selectedBadges' in data.profile) || (data.profile.selectedBadges is list && data.profile.selectedBadges.size() <= 10 && (data.profile.selectedBadges.size() == 0 || data.profile.selectedBadges[0] is string)))
+        && (!('prestigeLevel' in data.profile) || (data.profile.prestigeLevel is number && data.profile.prestigeLevel >= 0 && data.profile.prestigeLevel <= 10))
+        && (!('selectedBanner' in data.profile) || (data.profile.selectedBanner is string && data.profile.selectedBanner.size() <= 64))
+        && (!('unlockedBanners' in data.profile) || (data.profile.unlockedBanners is list && data.profile.unlockedBanners.size() <= 32 && (data.profile.unlockedBanners.size() == 0 || data.profile.unlockedBanners[0] is string)))
+        && (!('rareBadges' in data.profile) || (data.profile.rareBadges is list && data.profile.rareBadges.size() <= 32 && (data.profile.rareBadges.size() == 0 || data.profile.rareBadges[0] is string)))
+        && (!('guildId' in data.profile) || (data.profile.guildId is string && data.profile.guildId.size() <= 64))
+        && (!('guildContributedXp' in data.profile) || (data.profile.guildContributedXp is number && data.profile.guildContributedXp >= 0))
+        && (!('battlePassPremium' in data.profile) || data.profile.battlePassPremium is bool)
+        && (!('claimedBattlePassIds' in data.profile) || (data.profile.claimedBattlePassIds is list && data.profile.claimedBattlePassIds.size() <= 150 && (data.profile.claimedBattlePassIds.size() == 0 || data.profile.claimedBattlePassIds[0] is string)))
+        && (!('bossRaidDamage' in data.profile) || (data.profile.bossRaidDamage is number && data.profile.bossRaidDamage >= 0))
+        && (!('games' in data) || (data.games is list && data.games.size() <= 100))
+        && (!('achievements' in data) || (data.achievements is list && data.achievements.size() <= 300))
+        && (!('missions' in data) || (data.missions is list && data.missions.size() <= 50))
+        && (!('recentlyPlayed' in data) || (data.recentlyPlayed is list && data.recentlyPlayed.size() <= 50));
     }
 
-    // Connection test document for boot verification
+    function isValidCloudSave(data) {
+      return data.keys().hasAll(['userId', 'schemaVersion', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'schemaVersion', 'updatedAt', 'revision', 'deviceId'])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId.size() <= 128
+        && data.schemaVersion is number
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 1000
+        && data.updatedAt is number
+        && data.updatedAt > 0
+        && (!('revision' in data) || (data.revision is number && data.revision >= 0))
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128));
+    }
+
+    // Connection test document for startup SDK connectivity verification
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
     }
 
-    // Admins Collection (Read: Claim Admin Only, Write: Server Admin SDK Only)
+    // Admins Collection (Read: Admin Only, Write: Server Admin SDK Only)
     match /admins/{adminId} {
-      allow read: if isAdmin() && isValidId(adminId);
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if isAdmin();
       allow write: if false;
     }
 
-    // User Profile and Sync State (Canonical Identity: Firebase UID)
+    // User Profile and Sync State (Canonical Identity: Firebase UID, strict PII isolation)
     match /users/{userId} {
-      allow read: if isOwner(userId);
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if false;
 
       allow create: if isOwner(userId)
+        && isVerifiedUser()
         && isNotBanned()
         && isValidUser(incoming())
         // Client cannot set coins above starting bonus (max 500) on create
@@ -77,95 +138,151 @@ service cloud.firestore {
         && !incoming().keys().hasAny(['isAdmin', 'isBanned', 'verifiedBalance', 'role']);
 
       allow update: if isOwner(userId)
+        && isVerifiedUser()
         && isNotBanned()
         && isValidUser(incoming())
+        && (!('userId' in existing()) || !('userId' in incoming()) || incoming().userId == existing().userId)
+        // Action-based update key allowlist
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'schemaVersion',
+          'revision',
+          'updatedAt',
+          'lastSyncedAt',
+          'userId',
+          'deviceId',
+          'profile',
+          'games',
+          'achievements',
+          'missions',
+          'recentlyPlayed'
+        ])
         // Client cannot unilaterally increase profile.coins unless <= existing balance or <= 500 starter bonus
         && (!('coins' in incoming().profile) || ('coins' in existing().profile && incoming().profile.coins <= existing().profile.coins) || incoming().profile.coins <= 500)
         // Client cannot tamper with administrative / sensitive fields
-        && (!incoming().diff(existing()).affectedKeys().hasAny(['isAdmin', 'isBanned', 'verifiedBalance', 'role']));
+        && !incoming().diff(existing()).affectedKeys().hasAny(['isAdmin', 'isBanned', 'verifiedBalance', 'role']);
 
       allow delete: if false;
     }
 
     // Server-Authoritative Economy Store (Read: Owner, Write: Server Admin Only)
     match /userEconomy/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if false;
+      allow get: if isOwner(userId);
+      allow list, write: if false;
+    }
+
+    // Server-Authoritative User Progression (Read: Owner, Write: Server Admin Only)
+    match /userProgression/{userId} {
+      allow get: if isOwner(userId);
+      allow list, write: if false;
     }
 
     // User Inventory (Read: Owner, Write: Server Admin Only)
     match /userInventory/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if false;
+      allow get: if isOwner(userId);
+      allow list, write: if false;
 
       match /items/{itemId} {
-        allow read: if isOwner(userId) && isValidId(itemId);
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
         allow write: if false;
       }
     }
 
     // Spin Cooldowns (Read: Owner, Write: Server Admin Only)
     match /spinCooldowns/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if false;
+      allow get: if isOwner(userId);
+      allow list, write: if false;
     }
 
     // Economy Transaction Ledger (Read: Owner, Write: Server Admin Only)
     match /economyTransactions/{txId} {
-      allow read: if isSignedIn() && existing().userId == request.auth.uid && isValidId(txId);
+      allow get: if isSignedIn() && existing().userId == request.auth.uid && isValidId(txId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
       allow write: if false;
     }
 
-    // Cloud Saves collection with schema version validation
+    // Server-Authoritative Claimed Rewards (Read: Owner, Write: Server Admin Only)
+    match /userClaimedRewards/{claimId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid && isValidId(claimId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Server-Authoritative Game History (Read: Owner, Write: Server Admin Only)
+    match /userGameHistory/{historyId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid && isValidId(historyId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Cloud Saves collection with schema version & action-based update validation
     match /cloudSaves/{saveId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid && isValidId(saveId);
-      allow create: if isSignedIn()
+      allow get: if isSignedIn() && existing().userId == request.auth.uid && isValidId(saveId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerifiedUser()
         && isValidId(saveId)
         && isNotBanned()
-        && incoming().userId == request.auth.uid
-        && incoming().schemaVersion is number
-        && incoming().schemaVersion >= 1;
-      allow update: if isSignedIn()
+        && isValidCloudSave(incoming());
+      allow update: if isVerifiedUser()
         && isValidId(saveId)
         && isNotBanned()
+        && isValidCloudSave(incoming())
         && existing().userId == request.auth.uid
-        && incoming().userId == request.auth.uid
-        && incoming().updatedAt >= existing().updatedAt;
+        && incoming().userId == existing().userId
+        && incoming().updatedAt >= existing().updatedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'updatedAt', 'revision', 'deviceId']);
       allow delete: if isSignedIn()
         && isNotBanned()
         && existing().userId == request.auth.uid
         && isValidId(saveId);
     }
 
-    // Leaderboards (Read: Authenticated Users, Write: Server Authoritative ONLY)
+    // Casual Leaderboards (Read: Authenticated Users via gameId entry, Write: Server Authoritative ONLY)
     match /leaderboards/{gameId} {
-      allow read: if isSignedIn() && isValidId(gameId);
+      allow get: if isSignedIn() && isValidId(gameId);
+      allow list, write: if false;
 
       match /entries/{entryId} {
-        allow read: if isSignedIn() && isValidId(entryId);
+        allow get: if isSignedIn() && isValidId(entryId);
+        allow list: if isSignedIn() && existing().gameId == gameId;
+        allow write: if false;
+      }
+    }
+
+    // Ranked Leaderboards (Read: Authenticated Users via gameId entry, Write: Server Authoritative ONLY)
+    match /rankedLeaderboards/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId);
+      allow list, write: if false;
+
+      match /entries/{entryId} {
+        allow get: if isSignedIn() && isValidId(entryId);
+        allow list: if isSignedIn() && existing().gameId == gameId;
         allow write: if false;
       }
     }
 
     // Seasonal Leaderboards (Read: Authenticated Users, Write: Server Authoritative ONLY)
     match /seasonalLeaderboards/{seasonId} {
-      allow read: if isSignedIn() && isValidId(seasonId);
+      allow get: if isSignedIn() && isValidId(seasonId);
+      allow list, write: if false;
 
       match /games/{gameId}/entries/{userId} {
-        allow read: if isSignedIn() && isValidId(gameId) && isValidId(userId);
+        allow get: if isSignedIn() && isValidId(gameId) && isValidId(userId);
+        allow list: if isSignedIn() && existing().gameId == gameId;
         allow write: if false;
       }
     }
 
     // Competitive Profiles (Read: Owner, Write: Server Admin Only)
     match /competitiveProfiles/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if false;
+      allow get: if isOwner(userId);
+      allow list, write: if false;
     }
 
     // Season Metadata (Read: Authenticated Users, Write: Server Admin Only)
     match /seasons/{seasonId} {
-      allow read: if isSignedIn() && isValidId(seasonId);
+      allow get: if isSignedIn() && isValidId(seasonId);
+      allow list: if isSignedIn() && existing().status in ['active', 'finished'];
       allow write: if false;
     }
 
@@ -179,21 +296,24 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Suspicious Score Audit Logs (Server Admin Only via Admin SDK)
+    // Suspicious Score Audit Logs (Read: Admin Only, Write: Server Admin SDK Only)
     match /suspiciousScores/{scoreId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin() && isValidId(scoreId);
+      allow list: if isAdmin();
       allow write: if false;
     }
 
     // User Security & Suspension Records (Read: Owner or Admin, Write: Server Admin SDK Only)
     match /userSecurity/{userId} {
-      allow read: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
       allow write: if false;
     }
 
     // Security Audit Events (Read: Admin Only, Write: Server Admin SDK Only)
     match /securityEvents/{eventId} {
-      allow read: if isAdmin() && isValidId(eventId);
+      allow get: if isAdmin() && isValidId(eventId);
+      allow list: if isAdmin();
       allow write: if false;
     }
 

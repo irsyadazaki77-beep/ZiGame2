@@ -11,7 +11,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  buildCyberActionHero3D
+  buildCyberActionHero3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { Zap, ShieldAlert, Flame } from 'lucide-react';
 
@@ -73,13 +74,15 @@ export default function LaserGridGame({
 
   const laserPoolRef = useRef<ObjectPool<LaserHazard3D> | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const heroTrailRef = useRef<MotionRibbonPool3D | null>(null);
 
   const moveGrid = useCallback((dx: number, dz: number) => {
     if (gameStateRef.current !== 'playing') return;
+    if (stageRef.current?.isPhotoModeActive()) return;
     const st = gridStateRef.current;
     st.gx = Math.max(-1, Math.min(1, st.gx + dx));
     st.gz = Math.max(-1, Math.min(1, st.gz + dz));
-    audioController.playClick();
+    audioController.playSpatialSfx('click', st.gx * 0.5, 1.05);
   }, []);
 
   const handleStart = useCallback(() => {
@@ -99,6 +102,8 @@ export default function LaserGridGame({
     };
     setLives(3);
     setWave(1);
+    stageRef.current?.resetStyleRank();
+    heroTrailRef.current?.reset();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -208,6 +213,14 @@ export default function LaserGridGame({
     hero.group.position.set(0, 0.35, 0);
     stage.scene.add(hero.group);
 
+    const heroTrail = new MotionRibbonPool3D(stage.scene, {
+      segments: 18,
+      radius: 0.13,
+      decayRate: 3.8,
+      color: 0x38bdf8
+    });
+    heroTrailRef.current = heroTrail;
+
     const orbMesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.38, 0),
       new THREE.MeshStandardMaterial({
@@ -241,24 +254,73 @@ export default function LaserGridGame({
     );
     laserPoolRef.current = laserPool;
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = gridStateRef.current;
+      st.invuln = Math.max(st.invuln, 4.5);
+      const activeLasers = laserPool.getActiveItems();
+      const cleared = activeLasers.length;
+      for (let i = cleared - 1; i >= 0; i--) {
+        const l = activeLasers[i];
+        stage.debris.spawn(l.mesh.position.x, 0.9, l.mesh.position.z, 6, 0x38bdf8, 7.5);
+        laserPool.release(i);
+      }
+      const bonus = 120 + cleared * 25;
+      addScore(bonus);
+      stage.particles.burst(st.x, 0.9, st.z, 38, 0x38bdf8, 9.0);
+      stage.triggerImpactJuice({
+        x: st.x,
+        y: 0.9,
+        z: st.z,
+        colorHex: 0x38bdf8,
+        debrisCount: 16,
+        trauma: 0.45,
+        hitStopSec: 0.055,
+        fovKick: 5.5,
+        shockwaveRadius: 6.5
+      });
+      stage.spawnFloatingText(`PHASE SHIELD SURGE! +${bonus}`, st.x, 1.9, st.z, '#38bdf8', { scale: 1.35 });
+      audioController.playSpatialSfx('powerup', st.x / 5, 1.2);
+    });
+
     stage.startLoop((dt, elapsed) => {
+      if (dt <= 0) return;
       orbMesh.rotation.y = elapsed * 3.5;
+      heroTrail.update(dt);
       if (gameStateRef.current !== 'playing') return;
 
       const st = gridStateRef.current;
       if (st.invuln > 0) st.invuln -= dt;
 
+      const prevX = st.x;
+      const prevZ = st.z;
       st.x = THREE.MathUtils.damp(st.x, st.gx * TILE_STEP, 14, dt);
       st.z = THREE.MathUtils.damp(st.z, st.gz * TILE_STEP, 14, dt);
       hero.group.position.set(st.x, 0.35, st.z);
+      if (Math.hypot(st.x - prevX, st.z - prevZ) > 0.02) {
+        heroTrail.setColor(st.invuln > 0 ? 0x22d3ee : 0x38bdf8);
+        heroTrail.pushPoint(st.x, 0.9, st.z);
+      }
       orbMesh.position.set(st.orbX * TILE_STEP, 0.9 + Math.sin(elapsed * 5) * 0.1, st.orbZ * TILE_STEP);
 
       // Collect data orb on grid
       if (st.gx === st.orbX && st.gz === st.orbZ) {
-        addScore(35);
-        audioController.playScore();
-        stage.particles.burst(st.x, 0.9, st.z, 20, 0xfacc15, 6.5);
-        stage.spawnFloatingText('+35 DATA!', st.x, 1.5, st.z, '#facc15', { scale: 1.15 });
+        const styleSnap = stage.registerStyleAction(110, 18, 'DATA CRYSTAL');
+        const earned = Math.round(35 * styleSnap.multiplier);
+        addScore(earned);
+        audioController.playSpatialSfx('score', st.x / 4, 1.1);
+        stage.particles.burst(st.x, 0.9, st.z, 22, 0xfacc15, 6.5);
+        stage.triggerImpactJuice({
+          x: st.x,
+          y: 0.9,
+          z: st.z,
+          colorHex: 0xfacc15,
+          debrisCount: 10,
+          trauma: 0.22,
+          hitStopSec: 0.025,
+          shockwaveRadius: 2.5
+        });
+        stage.spawnFloatingText(`+${earned} DATA!`, st.x, 1.5, st.z, '#facc15', { scale: 1.15 });
         let nx = st.orbX;
         let nz = st.orbZ;
         while (nx === st.gx && nz === st.gz) {
@@ -307,7 +369,7 @@ export default function LaserGridGame({
           mat.emissiveIntensity = 1.2;
           mat.opacity = 1.0;
           l.mesh.scale.set(2.2, 1, 2.2);
-          audioController.playLaser();
+          audioController.playSpatialSfx('laser', l.isRow ? 0 : l.index * 0.65, 1.0);
 
           // Check hit on player tile
           const hit = l.isRow ? st.gz === l.index : st.gx === l.index;
@@ -315,24 +377,39 @@ export default function LaserGridGame({
             st.lives -= 1;
             setLives(st.lives);
             st.invuln = 1.2;
-            stage.particles.burst(st.x, 0.9, st.z, 32, 0xef4444, 9);
-            stage.triggerTrauma(0.7);
+            stage.particles.burst(st.x, 0.9, st.z, 34, 0xef4444, 9.0);
+            stage.triggerImpactJuice({
+              x: st.x,
+              y: 0.9,
+              z: st.z,
+              colorHex: 0xef4444,
+              debrisCount: 14,
+              trauma: 0.72,
+              hitStopSec: 0.05,
+              shockwaveRadius: 3.8
+            });
             if (st.lives <= 0) {
+              stage.triggerFinisherSlowMo(0.45, 0.25);
+              audioController.playSpatialSfx('explosion', st.x / 4, 0.85);
               audioController.playGameOver();
               triggerGameOver(scoreRef.current);
               return;
             }
-            audioController.playHit();
+            audioController.playSpatialSfx('hit', st.x / 4, 0.95);
           }
         } else if (l.phase === 'fire' && l.timer <= 0) {
           laserPool.release(i);
           st.survived += 1;
-          addScore(10);
+          const styleSnap = stage.registerStyleAction(45, 8, 'LASER DODGE');
+          addScore(Math.round(10 * styleSnap.multiplier));
           if (st.survived % 8 === 0) {
             st.wave += 1;
             setWave(st.wave);
-            stage.kickFov(3.5);
-            audioController.playPowerup();
+            stage.registerStyleAction(210, 28, `WAVE ${st.wave}`);
+            stage.triggerFinisherSlowMo(0.32, 0.42);
+            stage.kickFov(4.5);
+            stage.spawnFloatingText(`WAVE ${st.wave}!`, 0, 2.0, 0, '#fb7185', { scale: 1.3 });
+            audioController.playSpatialSfx('powerup', 0, 1.15);
           }
         }
       }
@@ -341,6 +418,7 @@ export default function LaserGridGame({
     return () => {
       laserPool.releaseAll();
       laserPoolRef.current = null;
+      heroTrailRef.current = null;
       stage.dispose();
       stageRef.current = null;
     };

@@ -49,6 +49,24 @@ const DEFAULT_COMMUNITY_LEVELS: UgcCustomLevel[] = [
     ],
     createdAt: 1790000500000,
   },
+  {
+    id: 'lvl_cyber_sentinel_matrix',
+    title: 'Cyber Sentinel Matrix',
+    author: 'NeonForger',
+    gameId: 'brick-breaker',
+    gridSize: 8,
+    tiles: [
+      4, 1, 3, 2, 2, 3, 1, 4,
+      1, 2, 1, 4, 4, 1, 2, 1,
+      3, 1, 2, 3, 3, 2, 1, 3,
+      0, 2, 1, 1, 1, 1, 2, 0,
+      1, 0, 2, 4, 4, 2, 0, 1,
+      0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    createdAt: 1790000900000,
+  },
 ];
 
 export class UgcLevelService {
