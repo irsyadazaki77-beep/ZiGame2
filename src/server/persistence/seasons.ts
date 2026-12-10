@@ -9,8 +9,8 @@ export function getDefaultFallbackSeason(now: number = Date.now()): StoredSeason
   const endAt = now + NINETY_DAYS_MS;
 
   return {
-    seasonId: 'season_1',
-    name: 'Season 1: Neon Cyber Genesis',
+    seasonId: 'season_3_neon_ascension',
+    name: 'Season 3: Neon Ascension',
     startAt: startOfCurrentMonthUtc,
     endAt,
     status: 'active'

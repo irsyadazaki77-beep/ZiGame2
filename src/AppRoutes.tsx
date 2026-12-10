@@ -13,6 +13,9 @@ const LeaderboardPage = lazyWithRetry(() => import('./pages/LeaderboardPage'));
 const ProfilePage = lazyWithRetry(() => import('./pages/ProfilePage'));
 const Shop = lazyWithRetry(() => import('./pages/Shop'));
 const AdminDashboard = lazyWithRetry(() => import('./pages/AdminDashboard'));
+const ArenaPage = lazyWithRetry(() => import('./pages/ArenaPage'));
+const HangarPage = lazyWithRetry(() => import('./pages/HangarPage'));
+const StudioPage = lazyWithRetry(() => import('./pages/StudioPage'));
 
 function PageLoader() {
   return (
@@ -105,7 +108,7 @@ function ProfileRoute() {
 }
 
 function GamePageRoute() {
-  const { games, profile, dailyMissions, handleScoreUpdate, handleGameOver } = useGameContext();
+  const { games, profile, dailyMissions, handleScoreUpdate, handleGameOver, handleUpdateProfile } = useGameContext();
   return (
     <GamePage
       games={games}
@@ -113,6 +116,7 @@ function GamePageRoute() {
       dailyMissions={dailyMissions}
       onScoreUpdate={handleScoreUpdate}
       onGameOver={handleGameOver}
+      onUpdateProfile={handleUpdateProfile}
     />
   );
 }
@@ -120,6 +124,21 @@ function GamePageRoute() {
 function ShopRoute() {
   const { profile, handleUpdateProfile } = useGameContext();
   return <Shop profile={profile} onUpdateProfile={handleUpdateProfile} />;
+}
+
+function ArenaRoute() {
+  const { games, profile } = useGameContext();
+  return <ArenaPage games={games} profile={profile} />;
+}
+
+function HangarRoute() {
+  const { profile, handleUpdateProfile } = useGameContext();
+  return <HangarPage profile={profile} onUpdateProfile={handleUpdateProfile} />;
+}
+
+function StudioRoute() {
+  const { games, profile, handleUpdateProfile } = useGameContext();
+  return <StudioPage games={games} profile={profile} onUpdateProfile={handleUpdateProfile} />;
 }
 
 export function AppRoutes() {
@@ -199,7 +218,35 @@ export function AppRoutes() {
           }
         />
 
-        {/* Legacy Route Redirects */}
+        {/* ZIGAME 4.0 Flagship Routes */}
+        <Route
+          path="/arena"
+          element={
+            <AppErrorBoundary>
+              <ArenaRoute />
+            </AppErrorBoundary>
+          }
+        />
+        <Route
+          path="/hangar"
+          element={
+            <AppErrorBoundary>
+              <HangarRoute />
+            </AppErrorBoundary>
+          }
+        />
+        <Route
+          path="/studio"
+          element={
+            <AppErrorBoundary>
+              <StudioRoute />
+            </AppErrorBoundary>
+          }
+        />
+
+        {/* Legacy & Convenience Redirects */}
+        <Route path="/replays" element={<Navigate to="/studio?tab=replays" replace />} />
+        <Route path="/editor" element={<Navigate to="/studio?tab=editor" replace />} />
         <Route path="/quests" element={<Navigate to="/challenges" replace />} />
         <Route path="/stats" element={<Navigate to="/profile" replace />} />
         <Route path="/settings" element={<Navigate to="/profile" replace />} />

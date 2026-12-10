@@ -8,7 +8,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Gem, Timer, Zap } from 'lucide-react';
 
@@ -121,7 +122,7 @@ export default function BlockMatchGame({
 
     const step = 1.15;
     const baseTray = new THREE.Mesh(
-      new THREE.BoxGeometry(GRID_N * step + 0.55, 0.24, GRID_N * step + 0.55),
+      createRoundedBoxGeometry(GRID_N * step + 0.55, 0.24, GRID_N * step + 0.55, 0.08, 2),
       new THREE.MeshPhysicalMaterial({
         color: 0x0f172a,
         metalness: 0.82,
@@ -146,7 +147,7 @@ export default function BlockMatchGame({
       new THREE.OctahedronGeometry(0.46, 0),
       new THREE.DodecahedronGeometry(0.44, 0),
       new THREE.IcosahedronGeometry(0.45, 0),
-      new THREE.BoxGeometry(0.66, 0.66, 0.66),
+      createRoundedBoxGeometry(0.66, 0.66, 0.66, 0.14, 3),
       new THREE.ConeGeometry(0.45, 0.78, 6)
     ];
 
@@ -324,6 +325,31 @@ export default function BlockMatchGame({
 
     container.addEventListener('pointerdown', onPointerDown);
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = matchStateRef.current;
+      st.moves += 3;
+      st.combo += 2;
+      setMovesLeft(st.moves);
+      setCombo(st.combo);
+      const targetColor = Math.floor(Math.random() * GEM_COLORS.length);
+      let cleared = 0;
+      for (let r = 0; r < GRID_N; r++) {
+        for (let c = 0; c < GRID_N; c++) {
+          const cell = grid[r][c];
+          if (cell.type === targetColor) {
+            cleared++;
+            stage.particles.burst(cell.mesh.position.x, 0.6, cell.mesh.position.z, 12, GEM_COLORS[cell.type], 7);
+            cell.type = Math.floor(Math.random() * GEM_COLORS.length);
+          }
+        }
+      }
+      syncCellAppearanceRef.current();
+      const bonus = Math.max(120, cleared * 25);
+      addScore(bonus);
+      stage.spawnFloatingText(`PRISMA BLAST +${bonus} & +3 MOVES!`, 0, 1.75, 0, '#ec4899', { scale: 1.25 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       selectRing.rotation.z = elapsed * 2.5;
       const dampFactor = Math.min(1, dt * 14);
@@ -347,7 +373,7 @@ export default function BlockMatchGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-pink-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-pink-400">
             <Gem className="w-3.5 h-3.5" /> SKOR: {score}

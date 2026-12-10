@@ -9,6 +9,19 @@ import {
   type CameraPreset3D,
   type QualityLevel3D
 } from '../../utils/threeStage';
+import { FAIR_HITBOX_SCALES, sweptAABBOverlap2D } from '../../utils/gameLogic3D';
+import {
+  buildContactShadowPlane3D,
+  buildPowerUpOrb3D,
+  animatePowerUpOrb3D
+} from '../../utils/proceduralModels3D';
+import {
+  getResolvedHangarVisuals,
+  buildHolographicGhost3D,
+  sampleGhostTransformAtTime
+} from '../../utils/hangarRuntime3D';
+import { replayService } from '../../services/replayService';
+import type { GhostRunData } from '../../types';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { inputManager } from '../../services/inputService';
@@ -140,13 +153,16 @@ function buildSynthSupercar(isSoftwareGl: boolean): {
 } {
   const group = new THREE.Group();
   const wheels: THREE.Mesh[] = [];
+  const hangar = getResolvedHangarVisuals();
 
   const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd946ef,
-    metalness: 0.84,
-    roughness: 0.16,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08
+    color: hangar.primaryNum,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness,
+    emissive: hangar.accentNum,
+    emissiveIntensity: Math.min(0.24, hangar.emissiveIntensity * 0.4),
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
@@ -154,7 +170,7 @@ function buildSynthSupercar(isSoftwareGl: boolean): {
     roughness: 0.42
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x22d3ee,
+    color: hangar.accentNum,
     metalness: 0.15,
     roughness: 0.08,
     transmission: isSoftwareGl ? 0 : 0.78,
@@ -162,8 +178,8 @@ function buildSynthSupercar(isSoftwareGl: boolean): {
     opacity: isSoftwareGl ? 0.6 : 0.92
   });
   const neonCyanMat = new THREE.MeshStandardMaterial({
-    color: 0x67e8f9,
-    emissive: 0x22d3ee,
+    color: hangar.accentNum,
+    emissive: hangar.accentNum,
     emissiveIntensity: 1.9,
     roughness: 0.2
   });
@@ -259,12 +275,12 @@ function buildSynthSupercar(isSoftwareGl: boolean): {
     wheels.push(w);
   }
 
-  // 7. Twin Plasma Afterburners
+  // 7. Twin Plasma Afterburners tinted with Hangar trail
   const flameGeo = new THREE.ConeGeometry(0.16, 0.9, 10);
   flameGeo.rotateX(-Math.PI / 2);
   const flameMat = new THREE.MeshStandardMaterial({
-    color: 0x7dd3fc,
-    emissive: 0x38bdf8,
+    color: hangar.trailNum,
+    emissive: hangar.trailNum,
     emissiveIntensity: 2.5,
     roughness: 0.1
   });
@@ -276,28 +292,30 @@ function buildSynthSupercar(isSoftwareGl: boolean): {
   flameR.visible = false;
   group.add(flameL, flameR);
 
-  // 8. Synth Shield Energy Dome
+  // 8. Synth Shield Energy Dome (subtle aura during invuln / Aegis)
   const shieldDome = new THREE.Mesh(
-    new THREE.SphereGeometry(2.15, 20, 16),
+    new THREE.SphereGeometry(2.15, 16, 12),
     new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: hangar.skill.id === 'aegis' ? 0xa855f7 : hangar.accentNum,
       wireframe: true,
       transparent: true,
-      opacity: 0.38
+      opacity: 0.18
     })
   );
   shieldDome.position.y = 0.5;
   shieldDome.visible = false;
   group.add(shieldDome);
+  group.add(buildContactShadowPlane3D(2.3, 4.7, 0.58));
 
   return { group, wheels, flameL, flameR, shieldDome };
 }
 
 function buildTrafficVehicle(colorHex: number): THREE.Group {
   const g = new THREE.Group();
+  g.add(buildContactShadowPlane3D(2.1, 3.8, 0.52));
   const body = new THREE.Mesh(
     new RoundedBoxGeometry(1.58, 0.42, 3.15, 2, 0.1),
-    new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.68, roughness: 0.28 })
+    new THREE.MeshPhysicalMaterial({ color: colorHex, metalness: 0.72, roughness: 0.24, clearcoat: 0.85 })
   );
   body.position.y = 0.4;
   body.castShadow = true;
@@ -335,7 +353,9 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
     resumeGame,
     countdown,
     gameStateRef,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'vaporwave-racer',
     onGameOver,
@@ -357,6 +377,8 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
   const swipeStartXRef = useRef<number | null>(null);
   const lastBoostShownRef = useRef(100);
   const lastSpeedShownRef = useRef(180);
+  const ghostRunRef = useRef<GhostRunData | null>(null);
+  const raceStartMsRef = useRef(0);
 
   const raceStateRef = useRef({
     laneIdx: 1,
@@ -434,8 +456,13 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
       resetRequested: true
     };
 
+    ghostRunRef.current = replayService.getGhostRun('vaporwave-racer');
+    raceStartMsRef.current = performance.now();
+    replayService.startRecording('vaporwave-racer');
+
     stageRef.current?.resetStyleRank();
     startWithCountdown(() => {
+      raceStartMsRef.current = performance.now();
       audioController.playClick();
     });
   }, [startWithCountdown, updateScore]);
@@ -556,7 +583,7 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
     scene.add(roadMesh);
 
     // Glowing Neon Guardrails
-    const railGeo = new THREE.BoxGeometry(0.16, 0.22, 260);
+    const railGeo = new RoundedBoxGeometry(0.16, 0.22, 260, 2, 0.05);
     const leftRailMat = new THREE.MeshStandardMaterial({
       color: 0xf472b6,
       emissive: 0xec4899,
@@ -602,27 +629,33 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
     mountainInst.computeBoundingSphere();
     scene.add(mountainInst);
 
-    // Player Car
+    // Player Car (Hangar 3D skinned) + 3D Holographic Ghost Rival Car
+    const hangar = getResolvedHangarVisuals();
     const playerCar = buildSynthSupercar(isSoftwareGl);
     scene.add(playerCar.group);
 
-    // AA Dual Synthwave Taillight Ribbons
+    const ghostRival = buildHolographicGhost3D('car', 0x38bdf8);
+    ghostRival.group.position.set(0, 0.05, -7.5);
+    ghostRival.group.visible = false;
+    scene.add(ghostRival.group);
+
+    // AA Dual Synthwave Taillight Ribbons tinted with Hangar trail loadout
     const tailRibbonL = new MotionRibbonPool3D(scene, {
       segments: isSoftwareGl ? 8 : 16,
       radius: 0.14,
       decayRate: 4.5,
-      color: 0xf43f5e,
+      color: hangar.trailNum,
     });
     const tailRibbonR = new MotionRibbonPool3D(scene, {
       segments: isSoftwareGl ? 8 : 16,
       radius: 0.14,
       decayRate: 4.5,
-      color: 0x22d3ee,
+      color: hangar.trailSecondaryNum,
     });
 
     // Instanced Boost & Drift Trail Particles
     const trailCap = isSoftwareGl ? 36 : 96;
-    const trailGeo = new THREE.BoxGeometry(0.14, 0.08, 0.65);
+    const trailGeo = new RoundedBoxGeometry(0.14, 0.08, 0.65, 2, 0.025);
     const trailMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x22d3ee,
@@ -701,29 +734,10 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
       });
     }
 
-    // Power-up Pickups (2 items: Shield & Turbo)
+    // Power-up Pickups (2 items: Shield & Turbo — composite PBR crystal orbs)
     const pickups: PickupOrb3D[] = [0, 1].map((idx) => {
       const type = idx === 0 ? 'shield' : 'turbo';
-      const g = new THREE.Group();
-      const coreColor = type === 'shield' ? 0x22d3ee : 0xf59e0b;
-      const core = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.55, 0),
-        new THREE.MeshStandardMaterial({
-          color: coreColor,
-          emissive: coreColor,
-          emissiveIntensity: 1.85,
-          roughness: 0.15
-        })
-      );
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.75, 0.06, 8, 24),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          emissive: coreColor,
-          emissiveIntensity: 1.3
-        })
-      );
-      g.add(core, ring);
+      const g = buildPowerUpOrb3D(type === 'shield' ? 'shield' : 'boost', 1.15).group;
       g.position.set(LANES_X[idx], 0.9, -95 - idx * 70);
       scene.add(g);
       return { mesh: g, lane: idx, z: -95 - idx * 70, type, active: true };
@@ -733,25 +747,39 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
     let trailSpawnAcc = 0;
     let ribbonAcc = 0;
 
-    // Register AA Overdrive Ultimate: Synthwave Hyperdrive + Traffic Shatter
+    // Register Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
     stage.setOverdriveHandler(() => {
       const st = raceStateRef.current;
+      const skill = getResolvedHangarVisuals().skill;
       st.boostEnergy = 100;
-      st.shields = Math.min(3, st.shields + 1);
-      st.invulnTimer = Math.max(st.invulnTimer, 2.5);
       lastBoostShownRef.current = 100;
       setBoostEnergy(100);
-      setShields(st.shields);
-      for (const tc of trafficPool) {
-        if (tc.z > -95 && tc.z < 10) {
-          stage.debris.spawn(LANES_X[tc.lane], 0.75, tc.z, 10, 0xd946ef, 9.0);
-          tc.z = -190 - Math.random() * 50;
-          tc.scoredNearMiss = false;
+
+      if (skill.id === 'aegis') {
+        st.shields = Math.min(3, st.shields + 2);
+        st.invulnTimer = Math.max(st.invulnTimer, skill.durationSec);
+        setShields(st.shields);
+        showToast('AEGIS SHIELD 5.5s (+2 SHIELD)!');
+      } else if (skill.id === 'chrono') {
+        st.invulnTimer = Math.max(st.invulnTimer, 2.4);
+        const bonus = 300 * st.combo;
+        updateScore(scoreRef.current + bonus);
+        showToast(`CHRONO HYPERDRIVE 2X! +${bonus}`);
+      } else {
+        st.shields = Math.min(3, st.shields + 1);
+        st.invulnTimer = Math.max(st.invulnTimer, 2.8);
+        setShields(st.shields);
+        for (const tc of trafficPool) {
+          if (tc.z > -110 && tc.z < 10) {
+            stage.debris.spawn(LANES_X[tc.lane], 0.75, tc.z, 10, 0x22d3ee, 9.0);
+            tc.z = -190 - Math.random() * 50;
+            tc.scoredNearMiss = false;
+          }
         }
+        const bonus = 260 * st.combo;
+        updateScore(scoreRef.current + bonus);
+        showToast(`ION EMP TRAFFIC PURGE! +${bonus}`);
       }
-      const bonus = 240 * st.combo;
-      updateScore(scoreRef.current + bonus);
-      showToast(`SYNTHWAVE HYPERDRIVE! +${bonus}`);
     });
 
     stage.startLoop((dt, elapsed) => {
@@ -770,11 +798,13 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
       }
 
       const activelyBoosting = st.isBoosting && st.boostEnergy > 1;
-      const worldSpeed = st.baseSpeed * (activelyBoosting ? 1.65 : 1.0);
+      const ddaPace = director.getSpeedMultiplier(1.0);
+      const worldSpeed = st.baseSpeed * ddaPace * (activelyBoosting ? 1.65 : 1.0);
       const targetX = LANES_X[st.laneIdx];
       const diffX = targetX - st.visualX;
 
       if (gameStateRef.current === 'playing') {
+        director.tick(delta);
         if (st.invulnTimer > 0) st.invulnTimer -= delta;
 
         if (activelyBoosting) {
@@ -804,8 +834,28 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
           playerCar.flameL.scale.set(1, fScale, 1);
           playerCar.flameR.scale.set(1, fScale, 1);
         }
-        playerCar.shieldDome.visible = st.shields > 0;
+        playerCar.shieldDome.visible = st.invulnTimer > 0;
         playerCar.shieldDome.rotation.y = elapsed * 1.5;
+
+        // Live 3D Holographic Ghost Car (Personal Best Replay or Pacing Rival)
+        const raceElapsedMs = performance.now() - raceStartMsRef.current;
+        replayService.recordPoint(st.visualX, 0, undefined, scoreRef.current);
+        ghostRival.group.visible = true;
+        ghostRival.ring.rotation.z = elapsed * 2.2;
+        if (ghostRunRef.current && ghostRunRef.current.points.length > 1) {
+          const pose = sampleGhostTransformAtTime(ghostRunRef.current, raceElapsedMs);
+          const scoreGap = pose.score - scoreRef.current;
+          const targetGhostZ = THREE.MathUtils.clamp(-scoreGap * 0.035 - 1.8, -26, 7.5);
+          ghostRival.group.position.x = THREE.MathUtils.damp(ghostRival.group.position.x, pose.x, 10, delta);
+          ghostRival.group.position.z = THREE.MathUtils.damp(ghostRival.group.position.z, targetGhostZ, 6, delta);
+          ghostRival.coreMat.opacity = 0.28 + Math.sin(elapsed * 5) * 0.08;
+        } else {
+          // Smooth pacing Synth Rival Hologram when no personal ghost is recorded yet
+          const paceLaneX = Math.sin(elapsed * 0.75) * 3.2;
+          const paceZ = -7.5 + Math.cos(elapsed * 0.55) * 4.5;
+          ghostRival.group.position.x = THREE.MathUtils.damp(ghostRival.group.position.x, paceLaneX, 4, delta);
+          ghostRival.group.position.z = THREE.MathUtils.damp(ghostRival.group.position.z, paceZ, 4, delta);
+        }
 
         playerCar.wheels.forEach((w) => {
           w.rotation.x -= worldSpeed * 0.35 * delta;
@@ -822,8 +872,8 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
         ribbonAcc += delta;
         if (ribbonAcc >= 0.025) {
           ribbonAcc = 0;
-          tailRibbonL.setColor(activelyBoosting ? 0x22d3ee : 0xf43f5e);
-          tailRibbonR.setColor(activelyBoosting ? 0x22d3ee : 0xd946ef);
+          tailRibbonL.setColor(activelyBoosting ? 0x22d3ee : hangar.trailNum);
+          tailRibbonR.setColor(activelyBoosting ? 0x22d3ee : hangar.trailSecondaryNum);
           tailRibbonL.pushPoint(st.visualX - 0.72, 0.46, 1.92);
           tailRibbonR.pushPoint(st.visualX + 0.72, 0.46, 1.92);
         }
@@ -840,11 +890,12 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
         for (const p of pickups) {
           p.z += worldSpeed * delta;
           p.mesh.position.set(LANES_X[p.lane], 0.9 + Math.sin(elapsed * 4) * 0.15, p.z);
-          p.mesh.rotation.y = elapsed * 2.5;
+          animatePowerUpOrb3D(p.mesh, elapsed, 0.9 + Math.sin(elapsed * 4) * 0.15);
 
-          if (p.active && Math.abs(p.z) < 2.2 && Math.abs(st.visualX - LANES_X[p.lane]) < 1.3) {
+          if (p.active && Math.abs(p.z) < 2.4 && Math.abs(st.visualX - LANES_X[p.lane]) < 1.55) {
             p.active = false;
             p.mesh.visible = false;
+            director.recordSuccess(0.8);
             stage.registerStyleAction(115, 20, p.type === 'shield' ? 'SYNTH SHIELD' : 'TURBO CELL');
             stage.triggerImpactJuice({
               x: st.visualX,
@@ -878,14 +929,22 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
           }
         }
 
+        const fairHalfX = 0.75 * FAIR_HITBOX_SCALES.playerHurtbox;
+        const fairHalfZ = 1.55 * FAIR_HITBOX_SCALES.playerHurtbox;
         for (const tc of trafficPool) {
+          const prevZ = tc.z;
           tc.z += (worldSpeed - tc.speed) * delta;
           tc.mesh.position.set(LANES_X[tc.lane], 0, tc.z);
 
           const dx = Math.abs(st.visualX - LANES_X[tc.lane]);
-          const dz = Math.abs(tc.z);
+          const hit = sweptAABBOverlap2D(
+            st.visualX, 0, fairHalfX, fairHalfZ,
+            LANES_X[tc.lane], prevZ,
+            LANES_X[tc.lane], tc.z,
+            0.72, 1.38
+          );
 
-          if (st.invulnTimer <= 0 && dz < 2.65 && dx < 1.35) {
+          if (st.invulnTimer <= 0 && hit) {
             stage.triggerImpactJuice({
               x: st.visualX,
               y: 0.7,
@@ -900,13 +959,15 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
             stage.particles.burst(st.visualX, 0.7, 0, isSoftwareGl ? 10 : 28, 0xf43f5e, 7, 1.2, 12);
             if (st.shields > 0) {
               st.shields -= 1;
-              st.invulnTimer = 1.5;
+              st.invulnTimer = 1.6;
+              recordMistake();
               setShields(st.shields);
               audioController.playSpatialSfx('explosion', st.visualX / 4.5, 1.0);
               screenShake.trigger('medium');
               showToast('PERISAI MENAHAN BENTURAN!');
               tc.z = -190;
             } else {
+              replayService.finishRecording(scoreRef.current, '4.0.0');
               stage.triggerFinisherSlowMo(st.visualX, 0.8, 0, 0xf43f5e);
               audioController.playSpatialSfx('explosion', st.visualX / 4.5, 0.82);
               audioController.playGameOver();
@@ -919,6 +980,7 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
 
           if (!tc.scoredNearMiss && tc.z > 2.2) {
             tc.scoredNearMiss = true;
+            director.recordSuccess(dx < 2.6 ? 1.2 : 0.5);
             st.combo = Math.min(8, st.combo + 1);
             setCombo(st.combo);
             const styleSnap = stage.registerStyleAction(dx < 2.6 ? 135 : 55, dx < 2.6 ? 18 : 8, dx < 2.6 ? 'OUTRUN OVERTAKE!' : 'CLEAN PASS');
@@ -1034,7 +1096,7 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
       sunTex.dispose();
       stage.dispose();
     };
-  }, [gameStateRef, scoreRef, showToast, triggerGameOver, updateScore]);
+  }, [director, gameStateRef, recordMistake, scoreRef, showToast, triggerGameOver, updateScore]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[480px] flex flex-col items-center justify-center bg-[#0b0418] overflow-hidden select-none touch-none">
@@ -1057,8 +1119,8 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
         }}
       />
 
-      {/* Top HUD */}
-      <div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+      {/* Top HUD (Left-aligned so top-right remains completely clear for ThreeDockOverlay) */}
+      <div className="absolute top-3 left-3 sm:left-4 flex flex-wrap items-center gap-2 pointer-events-none z-10 max-w-[calc(100%-10rem)]">
         <div className="flex items-center gap-2 sm:gap-3 bg-slate-950/90 border border-white/10 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-mono tabular-nums">
           <span className="text-fuchsia-400 font-semibold flex items-center gap-1">
             <Gauge className="w-3.5 h-3.5" />
@@ -1074,11 +1136,8 @@ export default function VaporwaveRacerGame({ onScoreUpdate, onGameOver, highScor
             <Sparkles className="w-3.5 h-3.5" />
             x{combo}
           </span>
-        </div>
-
-        <div className="bg-slate-950/90 border border-white/10 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs font-mono tabular-nums">
-          <span className="text-slate-400 mr-2">SKOR</span>
-          <span className="text-white font-bold text-sm sm:text-base">{score.toLocaleString()}</span>
+          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span className="text-white font-bold">{score.toLocaleString()}</span>
         </div>
       </div>
 

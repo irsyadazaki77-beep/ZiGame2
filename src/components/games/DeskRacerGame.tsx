@@ -10,6 +10,7 @@ import {
   type CameraPreset3D,
   type QualityLevel3D
 } from '../../utils/threeStage';
+import { buildContactShadowPlane3D } from '../../utils/proceduralModels3D';
 import { screenShake } from '../../utils/screenShake';
 import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
@@ -393,6 +394,7 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
 
     // Player Formula Car & Ghost Replay Car
     const { group: playerCar, shieldBubble, flameL, flameR, wheels } = buildFormulaRacerGroup(false);
+    playerCar.add(buildContactShadowPlane3D(1.5, 2.8, 0.52));
     scene.add(playerCar);
 
     const { group: ghostCar } = buildFormulaRacerGroup(true);
@@ -592,6 +594,22 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
       renderer.compile(scene, camera);
     }
 
+    stage.setOverdriveHandler(() => {
+      boostEnergy = 100;
+      shieldActive = true;
+      shieldBubble.visible = true;
+      setHasShield(true);
+      hazards.forEach((h) => {
+        if (h.active) {
+          stage.debris.spawn(h.mesh.position.x, h.mesh.position.y + 0.3, h.mesh.position.z, 8, 0xfacc15, 7);
+          h.active = false;
+          h.mesh.visible = false;
+        }
+      });
+      totalScoreAccum += 350 * comboMultiplierVal;
+      triggerToast('OVERDRIVE TURBO! SEMUA RINTANGAN HANCUR!', 1900);
+    });
+
     stage.startLoop((rawDt, elapsedTotal) => {
       const dt = Math.min(rawDt, 0.05);
       const now = performance.now();
@@ -721,6 +739,7 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
               comboMultiplierVal = Math.min(8, comboMultiplierVal * 2);
               comboDecayTimer = 5.0;
               setComboMultiplier(comboMultiplierVal);
+              stage.registerStyleAction(110, 22, p.type.toUpperCase());
               audioController.syncIntensityFromGameplay(comboMultiplierVal, isBoosting || currentLap >= TOTAL_LAPS);
 
               if (p.type === 'nitro') {
@@ -752,7 +771,7 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           const uDist = Math.abs(uPos - h.uPos);
           const latDist = Math.abs(lateralOffset - h.lateralOffset);
 
-          if (uDist < 0.015 && latDist < 1.0) {
+          if (uDist < 0.014 && latDist < 0.86) {
             const pan = Math.max(-0.9, Math.min(0.9, h.lateralOffset / TRACK_HALF_WIDTH));
             if (shieldActive) {
               shieldActive = false;
@@ -797,6 +816,20 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
               h.mesh.visible = false;
               triggerToast('SPIN OUT! HAZARD HIT', 1500);
             }
+          } else if (uDist < 0.016 && latDist >= 0.86 && latDist < 1.55 && speed > 10) {
+            // Near-miss graze reward on tight hazard dodge!
+            h.active = false;
+            totalScoreAccum += 120 * comboMultiplierVal;
+            stage.registerStyleAction(95, 16, 'APEX GRAZE!');
+            stage.spawnFloatingText(
+              `GRAZE +${120 * comboMultiplierVal}!`,
+              playerCar.position.x,
+              playerCar.position.y + 1.3,
+              playerCar.position.z,
+              '#38bdf8',
+              { scale: 1.15 }
+            );
+            audioController.playCombo(comboMultiplierVal);
           }
         });
 
@@ -955,6 +988,7 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
           );
           stage.cameraRig.applyTraumaToCamera(camera, _dampedCamPos, dt, 0.35);
           camera.lookAt(_camLook);
+          camera.rotateZ(carRoll * 0.35);
         }
 
         hudThrottleTimer += dt;
@@ -1005,7 +1039,7 @@ export default function DeskRacerGame({ onScoreUpdate, onGameOver, highScore }: 
       <div ref={mountRef} className="w-full h-full" />
 
       {/* Unified Top HUD Bar */}
-      <div className="absolute top-2.5 inset-x-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div className="absolute top-2.5 inset-x-3 z-10 flex flex-wrap items-center justify-between gap-2 pr-28 sm:pr-32 pointer-events-none">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-zinc-950/90 border border-amber-500/30 text-white pointer-events-auto tabular-nums">
           <span className="text-xs sm:text-sm font-black italic tracking-wider text-amber-400 whitespace-nowrap">
             DESK RACER 3D

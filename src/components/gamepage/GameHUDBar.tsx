@@ -1,9 +1,8 @@
 import React from 'react';
-import { Trophy, Shield, RefreshCw, Swords, Maximize, Minimize, CloudOff } from 'lucide-react';
+import { Trophy, Shield, RefreshCw, Swords, Maximize, Minimize } from 'lucide-react';
 import { GameStats, CompetitiveRating } from '../../types';
 import { audioController } from '../../sdk/audioController';
 import { RANKED_GAME_ALLOWLIST } from '../../config/competitiveConfig';
-import { useAuth } from '../../contexts/AuthContext';
 import { GamepadIndicator } from './GamepadIndicator';
 
 interface GameHUDBarProps {
@@ -27,21 +26,21 @@ export const GameHUDBar: React.FC<GameHUDBarProps> = ({
   onOpenChallengeModal,
   onOpenMultiplayerModal,
   isFullscreen,
-  onToggleFullscreen
+  onToggleFullscreen,
 }) => {
-  const { isFirebaseUser } = useAuth();
   const isRankedEligible = RANKED_GAME_ALLOWLIST.includes(activeGame.id as any);
 
   return (
-    <div className="relative flex-none w-full max-w-5xl xl:max-w-6xl mt-1 sm:mt-2 bg-zinc-900/95 border border-white/[0.06] px-2 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl flex flex-row items-center justify-between gap-1 sm:gap-2.5 font-sans shadow-lg shadow-black/20 overflow-hidden">
-      {/* Left: Score & Highscore indicators */}
-      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
-        <div 
-          className="flex items-center gap-1 min-h-[38px] sm:min-h-[32px] px-2 py-1 sm:px-3 bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-lg text-[10px] sm:text-xs font-semibold select-none shrink-0"
+    <div className="relative flex-none w-full max-w-5xl xl:max-w-6xl mt-1 sm:mt-1.5 max-lg:landscape:hidden px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-2xl bg-[#11151f]/90 border border-white/[0.06] flex flex-row items-center justify-between gap-2 font-sans">
+      {/* Left: Quiet High Score & Mode */}
+      <div className="flex items-center gap-3 min-w-0">
+        <div
+          className="flex items-center gap-1.5 text-xs text-zinc-300 select-none shrink-0 tabular-nums"
           title={`Skor Tertinggi: ${activeGame.highScore.toLocaleString()}`}
         >
-          <Trophy size={11} className="text-amber-400 shrink-0" />
-          <span className="font-mono">HI: <span className="hidden xs:inline">SCORE: </span>{activeGame.highScore.toLocaleString()}</span>
+          <Trophy size={13} className="text-zinc-400 shrink-0" />
+          <span className="text-zinc-500 hidden xs:inline">Rekor</span>
+          <span className="font-semibold text-white">{activeGame.highScore.toLocaleString()}</span>
         </div>
 
         {isRankedEligible && (
@@ -53,37 +52,50 @@ export const GameHUDBar: React.FC<GameHUDBarProps> = ({
             }}
             aria-label="Toggle Mode Ranked Competitive"
             aria-pressed={isRankedMode}
-            title={!isFirebaseUser ? 'Mode Ranked memerlukan login Firebase untuk sinkronisasi leaderboard & rating' : 'Beralih mode Ranked / Normal'}
-            className={`flex items-center gap-1 min-h-[38px] sm:min-h-[32px] px-2 py-1.5 sm:px-3 sm:py-1 border rounded-lg text-[10px] sm:text-xs font-bold transition-all cursor-pointer select-none shrink-0 ${
-              isRankedMode 
-                ? 'bg-rose-500/15 border-rose-500/35 text-rose-400' 
-                : 'bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition cursor-pointer select-none shrink-0 ${
+              isRankedMode
+                ? 'bg-white text-zinc-950 font-semibold'
+                : 'bg-white/[0.05] text-zinc-400 hover:text-white hover:bg-white/[0.1]'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${isRankedMode ? 'bg-rose-500' : 'bg-zinc-600'}`} />
-            <span>{isRankedMode ? 'RANK' : 'NORM'}</span>
+            <Shield size={12} />
+            <span>{isRankedMode ? 'Ranked' : 'Santai'}</span>
           </button>
         )}
 
-        {!isFirebaseUser && (
-          <div
-            className="hidden md:flex items-center gap-1 px-2 py-1 bg-amber-500/10 border border-amber-500/25 text-amber-300 rounded-lg text-[10px] font-mono select-none truncate"
-            title="Anda sedang bermain di Mode Tamu Offline. Leaderboard ranked & sinkronisasi dompet cloud memerlukan login."
-          >
-            <CloudOff size={10} className="shrink-0" />
-            <span>GUEST OFFLINE • Masuk untuk Ranked & Cloud</span>
-          </div>
+        {competitiveInfo && isRankedMode && (
+          <span className="hidden sm:inline text-xs text-zinc-400 tabular-nums">
+            {competitiveInfo.rating} pts
+          </span>
         )}
       </div>
 
-      {/* Right: Quick actions like competitive profile & quick retry */}
-      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+      {/* Right: Consolidated Quiet Utility Controls */}
+      <div className="flex items-center gap-1.5 shrink-0">
         <GamepadIndicator compact={true} />
-        {competitiveInfo && isRankedMode && (
-          <div className="hidden xs:flex items-center gap-1 min-h-[38px] sm:min-h-[32px] px-2 py-1 sm:px-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-lg text-[10px] sm:text-xs font-semibold select-none tabular-nums">
-            <Shield size={11} className="text-emerald-400 shrink-0" />
-            <span className="font-mono">{competitiveInfo.rating}<span className="hidden sm:inline"> pts</span></span>
-          </div>
+
+        {onOpenMultiplayerModal && (
+          <button
+            onClick={onOpenMultiplayerModal}
+            className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+            title="Duel 1v1 Live"
+            aria-label="Duel 1v1 Live"
+            data-testid="open-multiplayer-btn"
+          >
+            <Swords size={13} />
+            <span className="hidden sm:inline">Duel 1v1</span>
+          </button>
+        )}
+
+        {onOpenChallengeModal && (
+          <button
+            onClick={onOpenChallengeModal}
+            className="hidden sm:flex h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white text-xs font-medium items-center gap-1.5 transition cursor-pointer"
+            title="Tantang Teman"
+            aria-label="Tantang Teman"
+          >
+            <span>Tantang</span>
+          </button>
         )}
 
         {onToggleFullscreen && (
@@ -92,48 +104,22 @@ export const GameHUDBar: React.FC<GameHUDBarProps> = ({
               audioController.playClick();
               onToggleFullscreen();
             }}
-            className="min-h-[38px] sm:min-h-[32px] px-2.5 py-1.5 sm:px-3 sm:py-1 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-teal-500/40 text-zinc-300 hover:text-white rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 select-none"
-            title={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh (Mobile & Desktop)'}
+            className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+            title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
             aria-label="Toggle Layar Penuh"
           >
-            {isFullscreen ? <Minimize size={13} className="text-teal-400 shrink-0" /> : <Maximize size={13} className="text-teal-400 shrink-0" />}
-            <span className="hidden sm:inline">{isFullscreen ? 'KECIL' : 'FULLSCREEN'}</span>
-          </button>
-        )}
-
-        {onOpenMultiplayerModal && (
-          <button
-            onClick={onOpenMultiplayerModal}
-            className="min-h-[38px] sm:min-h-[32px] px-2.5 py-1.5 sm:px-3 sm:py-1 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 hover:text-white rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 select-none"
-            title="Buka Lobby Duel 1v1 Real-Time"
-            aria-label="Duel 1v1 Live"
-            data-testid="open-multiplayer-btn"
-          >
-            <Swords size={13} className="text-rose-400 shrink-0" />
-            <span className="hidden md:inline">1V1 LIVE</span>
-          </button>
-        )}
-
-        {onOpenChallengeModal && (
-          <button
-            onClick={onOpenChallengeModal}
-            className="min-h-[38px] sm:min-h-[32px] px-2.5 py-1.5 sm:px-3 sm:py-1 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-indigo-500/40 text-zinc-300 hover:text-white rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 select-none"
-            title="Tantang Teman"
-            aria-label="Tantang Teman"
-          >
-            <Swords size={13} className="text-indigo-400 shrink-0" />
-            <span className="hidden sm:inline">TANTANG</span>
+            {isFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
           </button>
         )}
 
         <button
           onClick={onRestart}
-          className="min-h-[38px] sm:min-h-[32px] px-2.5 py-1.5 sm:px-3.5 sm:py-1 bg-indigo-600 hover:bg-indigo-500 border border-indigo-500/25 text-white rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 select-none"
+          className="h-8 px-3.5 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer active:scale-95"
           title="Ulangi Permainan"
           aria-label="Ulangi Permainan"
         >
-          <RefreshCw size={12} className="shrink-0" />
-          <span>RETRY</span>
+          <RefreshCw size={12} />
+          <span>Ulangi</span>
         </button>
       </div>
     </div>

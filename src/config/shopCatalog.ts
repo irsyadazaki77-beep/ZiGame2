@@ -6,7 +6,10 @@
  * Client-submitted cost, type, or value MUST NEVER be trusted by the server.
  */
 
-export type ShopItemType = 'avatar' | 'theme' | 'consumable';
+export type ShopItemType = 'avatar' | 'theme' | 'vfx' | 'consumable';
+
+export const DEFAULT_VFX_IDS = ['vfx_cyan_pulse'];
+export const DEFAULT_VFX_COLOR = 0x22d3ee;
 
 export interface AuthoritativeCatalogItem {
   id: string;
@@ -178,6 +181,64 @@ export const SERVER_SHOP_CATALOG: Record<string, AuthoritativeCatalogItem> = {
     purchasable: true,
     stackable: false
   },
+  // 3D Arena VFX Cosmetics
+  'vfx_solar_nova': {
+    id: 'vfx_solar_nova',
+    name: 'Solar Nova Gold',
+    type: 'vfx',
+    value: '#facc15',
+    cost: 140,
+    description: 'Cincin kejut emas matahari saat menghancurkan target dan boss 3D.',
+    active: true,
+    purchasable: true,
+    stackable: false
+  },
+  'vfx_emerald_bio': {
+    id: 'vfx_emerald_bio',
+    name: 'Emerald Matrix Bio',
+    type: 'vfx',
+    value: '#10b981',
+    cost: 160,
+    description: 'Gelombang matriks zamrud bio-siber di seluruh 41 arena 3D.',
+    active: true,
+    purchasable: true,
+    stackable: false
+  },
+  'vfx_crimson_overdrive': {
+    id: 'vfx_crimson_overdrive',
+    name: 'Crimson Overdrive',
+    type: 'vfx',
+    value: '#f43f5e',
+    cost: 180,
+    description: 'Ledakan cincin plasma merah tua berintensitas tinggi untuk mode Hardcore.',
+    active: true,
+    purchasable: true,
+    stackable: false
+  },
+  'vfx_violet_void': {
+    id: 'vfx_violet_void',
+    name: 'Violet Void Weaver',
+    type: 'vfx',
+    value: '#a855f7',
+    cost: 200,
+    description: 'Efek distorsi partikel ungu kosmik dari dimensi Void Walkers.',
+    active: true,
+    purchasable: true,
+    stackable: false
+  },
+  'vfx_magenta_flux': {
+    id: 'vfx_magenta_flux',
+    name: 'Hyper Magenta Flux',
+    type: 'vfx',
+    value: '#ec4899',
+    cost: 220,
+    description: 'Kilatan gelombang kejut synthwave magenta berenergi maksimum.',
+    active: true,
+    purchasable: true,
+    stackable: false
+  },
+
+  // Seasonal Passes
   'cyber_pass_s3_premium': {
     id: 'cyber_pass_s3_premium',
     name: 'Cyber Pass Season 3: Neon Ascension',

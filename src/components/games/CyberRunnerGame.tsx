@@ -14,6 +14,23 @@ import {
   buildCyberActionHero3D,
   MotionRibbonPool3D
 } from '../../utils/threeStage';
+import {
+  buildCyberDrone3D,
+  buildPowerUpOrb3D,
+  buildContactShadowPlane3D,
+  createRoundedBoxGeometry
+} from '../../utils/proceduralModels3D';
+import {
+  getResolvedHangarVisuals,
+  buildHolographicGhost3D,
+  sampleGhostTransformAtTime
+} from '../../utils/hangarRuntime3D';
+import { replayService } from '../../services/replayService';
+import type { GhostRunData } from '../../types';
+import {
+  SpringDamper1D,
+  sweptAABBOverlap2D
+} from '../../utils/gameLogic3D';
 import { Zap, Shield, Flame } from 'lucide-react';
 
 interface RunnerObstacle3D {
@@ -29,61 +46,49 @@ const LANE_WIDTH = 2.4;
 function buildObstacleMesh3D(type: RunnerObstacle3D['type']): THREE.Group {
   const g = new THREE.Group();
   if (type === 'hurdle') {
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
+    const postMat = new THREE.MeshPhysicalMaterial({
+      color: 0x334155,
+      metalness: 0.82,
+      roughness: 0.28,
+      clearcoat: 0.75
+    });
     const laserMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
-      emissiveIntensity: 0.95
+      emissiveIntensity: 1.05
     });
-    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.1, 8), postMat);
-    postL.position.set(-0.85, 0.55, 0);
+    const postGeo = createRoundedBoxGeometry(0.22, 1.15, 0.24, 2, 0.05);
+    const postL = new THREE.Mesh(postGeo, postMat);
+    postL.position.set(-0.88, 0.58, 0);
+    postL.castShadow = true;
     const postR = postL.clone();
-    postR.position.x = 0.85;
-    const beam1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.7, 8), laserMat);
-    beam1.rotation.z = Math.PI / 2;
+    postR.position.x = 0.88;
+    const beam1 = new THREE.Mesh(createRoundedBoxGeometry(1.78, 0.1, 0.1, 2, 0.03), laserMat);
     beam1.position.y = 0.45;
     const beam2 = beam1.clone();
     beam2.position.y = 0.88;
-    g.add(postL, postR, beam1, beam2);
+    g.add(postL, postR, beam1, beam2, buildContactShadowPlane3D(1.05, 0.36));
   } else if (type === 'drone') {
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.7, roughness: 0.25 });
-    const eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xfacc15,
-      emissiveIntensity: 0.95
-    });
-    const hull = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 1), bodyMat);
-    hull.position.y = 1.65;
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), eyeMat);
-    eye.position.set(0, 1.65, 0.42);
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.7, 0.05, 8, 20),
-      new THREE.MeshBasicMaterial({ color: 0xf97316 })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 1.65;
-    g.add(hull, eye, ring);
+    const drone = buildCyberDrone3D('striker');
+    drone.group.position.y = 1.05;
+    g.add(drone.group);
   } else if (type === 'coin') {
-    const coinMat = new THREE.MeshStandardMaterial({
+    const coinMat = new THREE.MeshPhysicalMaterial({
       color: 0xfacc15,
       emissive: 0xeab308,
-      emissiveIntensity: 0.8,
-      metalness: 0.85,
-      roughness: 0.15
+      emissiveIntensity: 0.75,
+      metalness: 0.88,
+      roughness: 0.14,
+      clearcoat: 0.9
     });
     const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), coinMat);
     coin.rotation.x = Math.PI / 2;
     coin.position.y = 0.85;
-    g.add(coin);
+    g.add(coin, buildContactShadowPlane3D(0.42, 0.28));
   } else {
-    const boostMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.9
-    });
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), boostMat);
-    orb.position.y = 0.9;
-    g.add(orb);
+    const orb = buildPowerUpOrb3D('shield');
+    orb.group.position.y = 0.25;
+    g.add(orb.group);
   }
   return g;
 }
@@ -103,7 +108,12 @@ export default function CyberRunnerGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    bufferAction,
+    consumeBuffered,
+    director,
+    recordGraze,
+    recordMistake
   } = useGameEngine({
     gameId: 'cyber-runner',
     onGameOver,
@@ -130,6 +140,7 @@ export default function CyberRunnerGame({
     slideTimer: 0,
     speed: 15,
     shield: false,
+    aegisTimer: 0,
     spawnTimer: 0,
     distanceAcc: 0
   });
@@ -137,6 +148,8 @@ export default function CyberRunnerGame({
   const obstaclePoolsRef = useRef<Record<RunnerObstacle3D['type'], ObjectPool<RunnerObstacle3D>> | null>(null);
   const lastSpeedKmhRef = useRef(120);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const ghostRunRef = useRef<GhostRunData | null>(null);
+  const runStartMsRef = useRef(0);
 
   const handleStart = useCallback(() => {
     if (obstaclePoolsRef.current) {
@@ -155,20 +168,30 @@ export default function CyberRunnerGame({
       slideTimer: 0,
       speed: 15,
       shield: false,
+      aegisTimer: 0,
       spawnTimer: 0.4,
       distanceAcc: 0
     };
+    ghostRunRef.current = replayService.getGhostRun('cyber-runner');
+    runStartMsRef.current = performance.now();
+    replayService.startRecording('cyber-runner');
     lastSpeedKmhRef.current = 120;
     setSpeedKmh(120);
     setHasShield(false);
     stageRef.current?.resetStyleRank();
-    startWithCountdown();
+    startWithCountdown(() => {
+      runStartMsRef.current = performance.now();
+    });
   }, [startWithCountdown]);
 
   const shiftLane = useCallback((dir: -1 | 1) => {
     if (gameStateRef.current !== 'playing') return;
     const r = runnerRef.current;
+    const prevLane = r.lane;
     r.lane = Math.max(-1, Math.min(1, r.lane + dir));
+    if (r.lane !== prevLane) {
+      stageRef.current?.setCameraBank(dir * -0.075);
+    }
   }, []);
 
   const triggerJump = useCallback(() => {
@@ -177,21 +200,25 @@ export default function CyberRunnerGame({
     if (!r.isJumping) {
       r.isJumping = true;
       r.isSliding = false;
-      r.vy = 11.5;
+      r.vy = 11.8;
       audioController.playJump();
+    } else {
+      // Buffer jump input for 150ms so pressing right before landing jumps immediately
+      bufferAction('jump', 150);
     }
-  }, []);
+  }, [bufferAction]);
 
   const triggerSlide = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const r = runnerRef.current;
     r.isSliding = true;
-    r.slideTimer = 0.65;
+    r.slideTimer = 0.68;
     if (r.isJumping) {
-      r.vy = -14;
+      r.vy = -15.5;
+      bufferAction('slide', 150);
     }
     audioController.playClick();
-  }, []);
+  }, [bufferAction]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -259,30 +286,38 @@ export default function CyberRunnerGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 3-Lane Highway Guide Rails
+    // Build 3-Lane Highway Guide Rails + Hangar 3D Skinned Hero + Holographic Ghost Runner
+    const hangar = getResolvedHangarVisuals();
     const railMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0xf97316,
+      color: hangar.accentNum,
+      emissive: hangar.accentNum,
       emissiveIntensity: 0.75
     });
+    const railGeo = createRoundedBoxGeometry(0.1, 0.08, 60, 2, 0.02);
     [-3.8, -1.2, 1.2, 3.8].forEach((rx) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 60), railMat);
-      rail.position.set(rx, 0.03, -15);
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(rx, 0.04, -15);
       stage.scene.add(rail);
     });
 
-    // Build 8-part Cyber Hero
-    const hero = buildCyberActionHero3D(0xf97316, 0x22d3ee);
+    // Build 8-part Cyber Hero (auto-skinned with Hangar 3D loadout)
+    const hero = buildCyberActionHero3D(hangar.primaryNum, hangar.accentNum);
     hero.group.rotation.y = Math.PI; // Face forward (-Z)
     hero.group.position.set(0, 0, 2.5);
     stage.scene.add(hero.group);
 
-    // AA Slipstream Motion Ribbon Trail
+    // 3D Holographic Ghost Runner
+    const ghostRunner = buildHolographicGhost3D('runner', 0x38bdf8);
+    ghostRunner.group.position.set(0, 0, -2.5);
+    ghostRunner.group.visible = false;
+    stage.scene.add(ghostRunner.group);
+
+    // AA Slipstream Motion Ribbon Trail matching Hangar trail
     const slipstreamRibbon = new MotionRibbonPool3D(stage.scene, {
       segments: stage.isSoftwareGl ? 10 : 20,
       radius: 0.24,
       decayRate: 4.2,
-      color: 0xf97316,
+      color: hangar.trailNum,
     });
 
     const createObstaclePool = (type: RunnerObstacle3D['type'], prewarm: number) =>
@@ -308,60 +343,88 @@ export default function CyberRunnerGame({
     obstaclePoolsRef.current = obstaclePools;
     const obstacleTypes: RunnerObstacle3D['type'][] = ['hurdle', 'drone', 'coin', 'boost'];
 
-    // Register AA Overdrive Ultimate: Hyper-Phase Shield + Arena Obstacle Shatter
+    // Register Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
     stage.setOverdriveHandler(() => {
       const r = runnerRef.current;
+      const skill = getResolvedHangarVisuals().skill;
       r.shield = true;
       setHasShield(true);
-      let cleared = 0;
-      for (const t of ['hurdle', 'drone'] as const) {
-        const pool = obstaclePools[t];
-        const items = pool.getActiveItems();
-        for (let i = items.length - 1; i >= 0; i--) {
-          const item = items[i];
-          if (item.z > -22 && item.z < 5) {
-            stage.debris.spawn(item.lane * LANE_WIDTH, 0.9, item.z, 8, 0x22d3ee, 8.5);
-            pool.release(i);
-            cleared++;
+
+      if (skill.id === 'aegis') {
+        r.aegisTimer = Math.max(r.aegisTimer, skill.durationSec);
+        stage.spawnFloatingText('AEGIS JUGGERNAUT 5.5s!', r.x, r.y + 2.1, 2.5, '#c084fc', { scale: 1.35 });
+      } else if (skill.id === 'chrono') {
+        addScore(220);
+        stage.spawnFloatingText('CHRONO PHASE 2x +220!', r.x, r.y + 2.1, 2.5, '#fbbf24', { scale: 1.35 });
+      } else {
+        let cleared = 0;
+        for (const t of ['hurdle', 'drone'] as const) {
+          const pool = obstaclePools[t];
+          const items = pool.getActiveItems();
+          for (let i = items.length - 1; i >= 0; i--) {
+            const item = items[i];
+            if (item.z > -26 && item.z < 5) {
+              stage.debris.spawn(item.lane * LANE_WIDTH, 0.9, item.z, 8, 0x22d3ee, 8.5);
+              pool.release(i);
+              cleared++;
+            }
           }
         }
+        const bonus = 160 + cleared * 30;
+        addScore(bonus);
+        stage.spawnFloatingText(`ION EMP CLEAR +${bonus}!`, r.x, r.y + 2.1, 2.5, '#22d3ee', { scale: 1.35 });
       }
-      addScore(150 + cleared * 25);
-      stage.spawnFloatingText(`HYPER PHASE +${150 + cleared * 25}!`, r.x, r.y + 2.1, 2.5, '#fde047', { scale: 1.35 });
     });
 
     let ribbonAcc = 0;
+    const squashSpring = new SpringDamper1D(1.0, 260, 17);
 
     stage.startLoop((dt, elapsed) => {
       if (dt <= 0) return;
       if (gameStateRef.current !== 'playing') return;
 
       const r = runnerRef.current;
-      r.speed = Math.min(32, r.speed + dt * 0.45);
-      r.distanceAcc += r.speed * dt;
+      director.step(dt);
+      const pace = director.getPaceMultiplier(1.0);
+      r.speed = Math.min(34, (r.speed + dt * 0.42) * (0.98 + pace * 0.02));
+      const effectiveSpeed = r.speed * Math.min(1.22, Math.max(0.88, pace));
+      r.distanceAcc += effectiveSpeed * dt;
       if (r.distanceAcc >= 3) {
         const pts = Math.floor(r.distanceAcc / 3);
         r.distanceAcc -= pts * 3;
         addScore(pts);
-        const kmh = Math.round(r.speed * 8.5);
+        const kmh = Math.round(effectiveSpeed * 8.5);
         if (kmh !== lastSpeedKmhRef.current) {
           lastSpeedKmhRef.current = kmh;
           setSpeedKmh(kmh);
         }
       }
 
-      // Smooth lateral lane transition
+      // Smooth lateral lane transition + speed-responsive FOV boost
       const targetX = r.lane * LANE_WIDTH;
-      r.x = THREE.MathUtils.damp(r.x, targetX, 12, dt);
+      const prevX = r.x;
+      r.x = THREE.MathUtils.damp(r.x, targetX, 13, dt);
+      stage.setCameraSpeedBoost(Math.max(0, (effectiveSpeed - 15) / 22));
 
-      // Jump physics
+      // Jump physics + landing squash-stretch + buffered jump execution
       if (r.isJumping) {
         r.y += r.vy * dt;
-        r.vy -= 28 * dt;
+        r.vy -= 28.5 * dt;
         if (r.y <= 0) {
           r.y = 0;
           r.vy = 0;
           r.isJumping = false;
+          squashSpring.impulse(-3.2);
+          if (consumeBuffered('jump')) {
+            r.isJumping = true;
+            r.isSliding = false;
+            r.vy = 11.8;
+            squashSpring.impulse(2.8);
+            audioController.playJump();
+          } else if (consumeBuffered('slide')) {
+            r.isSliding = true;
+            r.slideTimer = 0.65;
+          }
         }
       }
 
@@ -373,36 +436,66 @@ export default function CyberRunnerGame({
         }
       }
 
-      // Animate Hero
+      // Animate Hero with tactile squash-and-stretch spring
+      const springY = THREE.MathUtils.clamp(squashSpring.step(dt), 0.72, 1.28);
+      const baseScaleY = r.isSliding ? 0.52 : 1.0;
+      const invXZ = 1 / Math.sqrt(springY);
       hero.group.position.set(r.x, r.y, 2.5);
-      hero.group.scale.y = r.isSliding ? 0.52 : 1.0;
+      hero.group.scale.set(invXZ, baseScaleY * springY, invXZ);
       hero.group.rotation.z = (targetX - r.x) * -0.18;
 
-      const stride = Math.sin(elapsed * r.speed * 1.1) * 0.65;
+      const stride = Math.sin(elapsed * effectiveSpeed * 1.1) * 0.65;
       hero.legL.rotation.x = r.isJumping ? 0.4 : stride;
       hero.legR.rotation.x = r.isJumping ? -0.4 : -stride;
       hero.armL.rotation.x = -stride * 0.8;
       hero.armR.rotation.x = stride * 0.8;
 
+      if (r.aegisTimer > 0) r.aegisTimer = Math.max(0, r.aegisTimer - dt);
+
       stage.setFollowTarget(r.x, r.y * 0.3, 0, 0.45);
+
+      // Update 3D Holographic Ghost Runner
+      const runElapsedMs = performance.now() - runStartMsRef.current;
+      replayService.recordPoint(r.x, r.y, undefined, scoreRef.current);
+      ghostRunner.group.visible = true;
+      ghostRunner.ring.rotation.z = elapsed * 2.4;
+      if (ghostRunRef.current && ghostRunRef.current.points.length > 1) {
+        const pose = sampleGhostTransformAtTime(ghostRunRef.current, runElapsedMs);
+        const scoreDiff = pose.score - scoreRef.current;
+        const targetZ = THREE.MathUtils.clamp(2.5 - scoreDiff * 0.04 - 2.2, -16, 5.5);
+        ghostRunner.group.position.x = THREE.MathUtils.damp(ghostRunner.group.position.x, pose.x, 10, dt);
+        ghostRunner.group.position.y = THREE.MathUtils.damp(ghostRunner.group.position.y, pose.y, 12, dt);
+        ghostRunner.group.position.z = THREE.MathUtils.damp(ghostRunner.group.position.z, targetZ, 6, dt);
+      } else {
+        const paceX = Math.round(Math.sin(elapsed * 0.85)) * LANE_WIDTH;
+        const paceZ = -2.2 + Math.cos(elapsed * 0.7) * 2.4;
+        ghostRunner.group.position.x = THREE.MathUtils.damp(ghostRunner.group.position.x, paceX, 5, dt);
+        ghostRunner.group.position.y = Math.abs(Math.sin(elapsed * 5.2)) * 0.25;
+        ghostRunner.group.position.z = THREE.MathUtils.damp(ghostRunner.group.position.z, paceZ, 4, dt);
+      }
 
       // Emit glowing slipstream ribbon behind hero
       ribbonAcc += dt;
       if (ribbonAcc >= 0.025) {
         ribbonAcc = 0;
-        slipstreamRibbon.setColor(r.shield ? 0x22d3ee : 0xf97316);
+        slipstreamRibbon.setColor(r.aegisTimer > 0 ? 0xa855f7 : r.shield ? 0x22d3ee : hangar.trailNum);
         slipstreamRibbon.pushPoint(r.x, r.y + (r.isSliding ? 0.35 : 0.85), 2.85);
       }
       slipstreamRibbon.update(dt);
 
-      // Spawn obstacles & coins
+      // Spawn obstacles & coins with DDA spawn spacing + pity shield drops
       r.spawnTimer -= dt;
       if (r.spawnTimer <= 0) {
-        r.spawnTimer = Math.max(0.32, 0.95 - (r.speed - 15) * 0.025);
+        const baseInterval = Math.max(0.34, 0.96 - (effectiveSpeed - 15) * 0.024);
+        r.spawnTimer = baseInterval * director.getSpawnIntervalScale(1.0);
         const lane = Math.floor(Math.random() * 3) - 1;
         const roll = Math.random();
-        const type: RunnerObstacle3D['type'] =
-          roll < 0.42 ? 'hurdle' : roll < 0.72 ? 'drone' : roll < 0.92 ? 'coin' : 'boost';
+        let type: RunnerObstacle3D['type'];
+        if (!r.shield && director.shouldDropPowerUp(0.08, true)) {
+          type = 'boost';
+        } else {
+          type = roll < 0.42 ? 'hurdle' : roll < 0.72 ? 'drone' : roll < 0.92 ? 'coin' : 'boost';
+        }
 
         const obs = obstaclePools[type].acquire();
         obs.lane = lane;
@@ -412,20 +505,36 @@ export default function CyberRunnerGame({
         obs.mesh.visible = true;
       }
 
-      // Update obstacles
+      // Update obstacles with swept collision & fair arcade hitboxes
       for (const oType of obstacleTypes) {
         const pool = obstaclePools[oType];
         const activeList = pool.getActiveItems();
         for (let i = activeList.length - 1; i >= 0; i--) {
           const o = activeList[i];
-          o.z += r.speed * dt;
+          const prevZ = o.z;
+          o.z += effectiveSpeed * dt;
           o.mesh.position.z = o.z;
           if (o.type === 'coin' || o.type === 'boost') {
             o.mesh.rotation.y += dt * 4;
           }
 
-          // Collision check around z = 2.5
-          if (Math.abs(o.z - 2.5) < 0.72 && Math.abs(o.lane * LANE_WIDTH - r.x) < 0.85) {
+          const obsX = o.lane * LANE_WIDTH;
+          const isPickup = o.type === 'coin' || o.type === 'boost';
+          // Fair arcade hitboxes: generous pickup radius (1.12), forgiving obstacle hurtbox (0.64)
+          const collided = sweptAABBOverlap2D(
+            prevX,
+            2.5,
+            r.x,
+            2.5,
+            isPickup ? 0.62 : 0.36,
+            isPickup ? 0.55 : 0.34,
+            obsX,
+            (prevZ + o.z) * 0.5,
+            isPickup ? 0.58 : 0.38,
+            Math.max(0.35, Math.abs(o.z - prevZ) * 0.5 + 0.25)
+          );
+
+          if (collided) {
             if (o.type === 'coin') {
               pool.release(i);
               const snap = stage.registerStyleAction(45, 9, 'CYBER COIN');
@@ -459,15 +568,22 @@ export default function CyberRunnerGame({
               continue;
             }
 
-            // Hurdle requires jumping (y > 0.72); Drone requires sliding (isSliding)
-            const hitHurdle = o.type === 'hurdle' && r.y < 0.72;
+            // Hurdle requires jumping (y > 0.66); Drone requires sliding (isSliding)
+            const hitHurdle = o.type === 'hurdle' && r.y < 0.66;
             const hitDrone = o.type === 'drone' && !r.isSliding;
 
             if (hitHurdle || hitDrone) {
               pool.release(i);
-              if (r.shield) {
+              if (r.aegisTimer > 0) {
+                stage.registerStyleAction(105, 16, 'AEGIS SMASH!');
+                addScore(45);
+                stage.debris.spawn(obsX, r.y + 0.8, 2.5, 14, 0xa855f7, 9.5);
+                stage.spawnFloatingText('AEGIS SMASH +45', r.x, r.y + 1.6, 2.5, '#c084fc', { scale: 1.25 });
+                audioController.playSpatialSfx('explosion', r.x / 4, 1.18);
+              } else if (r.shield) {
                 r.shield = false;
                 setHasShield(false);
+                recordMistake(0.6); // Smooth DDA mercy window after shield smash
                 stage.registerStyleAction(85, 14, 'SHIELD SMASH!');
                 stage.particles.burst(r.x, r.y + 0.8, 2.5, 28, 0x22d3ee, 9);
                 stage.triggerImpactJuice({
@@ -484,6 +600,7 @@ export default function CyberRunnerGame({
                 stage.spawnFloatingText('SHIELD SMASH!', r.x, r.y + 1.6, 2.5, '#38bdf8', { scale: 1.25 });
                 audioController.playSpatialSfx('explosion', r.x / 4, 1.1);
               } else {
+                replayService.finishRecording(scoreRef.current, '4.0.0');
                 stage.triggerFinisherSlowMo(r.x, r.y + 0.8, 2.5, 0xef4444);
                 stage.spawnFloatingText('CRASH!', r.x, r.y + 1.6, 2.5, '#ef4444', { scale: 1.35 });
                 audioController.playSpatialSfx('explosion', r.x / 4, 0.85);
@@ -493,6 +610,17 @@ export default function CyberRunnerGame({
               }
               continue;
             }
+          } else if (
+            !o.passed &&
+            !isPickup &&
+            o.z > 2.6 &&
+            o.z < 3.4 &&
+            Math.abs(obsX - r.x) >= 1.15 &&
+            Math.abs(obsX - r.x) < 2.15
+          ) {
+            // Near-miss lane graze reward
+            o.passed = true;
+            recordGraze(r.x, r.y + 1.4, 2.5, 20);
           }
 
           // Stylish stunt bonus when cleanly vaulting hurdle or sliding under drone
@@ -528,7 +656,7 @@ export default function CyberRunnerGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, consumeBuffered, director, recordGraze, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div
@@ -559,7 +687,7 @@ export default function CyberRunnerGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-orange-400">
             <Flame className="w-3.5 h-3.5" /> {speedKmh} KM/H

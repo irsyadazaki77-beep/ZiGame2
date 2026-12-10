@@ -10,6 +10,7 @@ import {
   CameraPreset3D,
   QualityLevel3D
 } from '../../utils/threeStage';
+import { buildCyberDrone3D, type CompositeCyberDrone3D } from '../../utils/proceduralModels3D';
 import { Hammer, Timer, Zap } from 'lucide-react';
 
 interface DronePod3D {
@@ -21,7 +22,7 @@ interface DronePod3D {
   timer: number;
   yOffset: number;
   droneGroup: THREE.Group;
-  rotorMesh: THREE.Mesh;
+  droneRig: CompositeCyberDrone3D;
   hitCollider: THREE.Mesh;
 }
 
@@ -42,7 +43,9 @@ export default function WhackADroneGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'whack-a-drone',
     onGameOver,
@@ -75,14 +78,20 @@ export default function WhackADroneGame({
       pod.timer = 0;
       stateRef.current.combo += 1;
       setCombo(stateRef.current.combo);
-      const pts = (pod.isGolden ? 50 : 20) + Math.min(30, stateRef.current.combo * 2);
-      addScore(pts);
-      if (pod.isGolden) {
-        audioController.playPowerup();
-      } else {
-        audioController.playScore();
-      }
       const stage = stageRef.current;
+      const snap = stage?.registerStyleAction(
+        pod.isGolden ? 145 : 75,
+        pod.isGolden ? 20 : 12,
+        pod.isGolden ? 'GOLD DRONE SMASH' : 'DRONE WHACKED'
+      );
+      const pts = Math.round(((pod.isGolden ? 50 : 20) + Math.min(30, stateRef.current.combo * 2)) * (snap?.multiplier ?? 1));
+      addScore(pts);
+      const pan = Math.max(-0.9, Math.min(0.9, pod.x / 3.5));
+      if (pod.isGolden) {
+        audioController.playSpatialSfx('powerup', pan, 1.18);
+      } else {
+        audioController.playSpatialSfx('score', pan, 1.0 + Math.min(0.35, stateRef.current.combo * 0.025));
+      }
       if (stage) {
         stage.particles.burst(
           pod.x,
@@ -92,6 +101,18 @@ export default function WhackADroneGame({
           pod.isGolden ? 0xfacc15 : 0xd946ef,
           7.5
         );
+        stage.triggerImpactJuice({
+          x: pod.x,
+          y: 0.9,
+          z: pod.z,
+          colorHex: pod.isGolden ? 0xfacc15 : 0xd946ef,
+          hitStopSec: pod.isGolden ? 0.04 : 0.02,
+          trauma: pod.isGolden ? 0.36 : 0.22,
+          chromatic: pod.isGolden ? 0.45 : 0.18,
+          fovKick: pod.isGolden ? 3.5 : 1.5,
+          shockwaveRadius: pod.isGolden ? 3.4 : 2.2,
+          debrisCount: pod.isGolden ? 14 : 8
+        });
         stage.spawnFloatingText(
           pod.isGolden ? `GOLD +${pts}!` : `+${pts}`,
           pod.x,
@@ -100,7 +121,6 @@ export default function WhackADroneGame({
           pod.isGolden ? '#facc15' : '#e879f9',
           { scale: pod.isGolden ? 1.3 : 1.05 }
         );
-        stage.triggerTrauma(0.24);
       }
     },
     [addScore]
@@ -110,7 +130,7 @@ export default function WhackADroneGame({
     podsRef.current.forEach((p) => {
       p.active = false;
       p.timer = 0;
-      p.yOffset = 0;
+      p.yOffset = -0.45;
     });
     stateRef.current = {
       timeLeft: 45,
@@ -120,6 +140,7 @@ export default function WhackADroneGame({
     lastTimeShownRef.current = 45;
     setTimeLeft(45);
     setCombo(0);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -192,39 +213,15 @@ export default function WhackADroneGame({
         rim.position.set(px, 0.45, pz);
         stage.scene.add(silo, rim);
 
-        // Multi-part 3D Hacker Drone inside Silo
-        const droneGroup = new THREE.Group();
-        const body = new THREE.Mesh(
-          new THREE.SphereGeometry(0.48, 14, 12),
-          new THREE.MeshStandardMaterial({
-            color: 0xd946ef,
-            emissive: 0xa21caf,
-            emissiveIntensity: 0.5,
-            roughness: 0.22,
-            metalness: 0.65
-          })
-        );
-        const eye = new THREE.Mesh(
-          new THREE.SphereGeometry(0.18, 10, 10),
-          new THREE.MeshStandardMaterial({
-            color: 0xfef08a,
-            emissive: 0xfacc15,
-            emissiveIntensity: 0.95
-          })
-        );
-        eye.position.set(0, 0.08, 0.42);
-        const rotorMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.95, 0.05, 0.14),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-        );
-        rotorMesh.position.y = 0.52;
-        droneGroup.add(body, eye, rotorMesh);
-        droneGroup.position.set(px, -0.4, pz);
+        // Composite PBR 3D Hacker Drone inside Silo
+        const droneRig = buildCyberDrone3D('striker');
+        const droneGroup = droneRig.group;
+        droneGroup.position.set(px, -0.45, pz);
         stage.scene.add(droneGroup);
 
         // Invisible generous raycast hit box
         const hitCollider = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.95, 0.95, 1.8, 12),
+          new THREE.CylinderGeometry(1.02, 1.02, 1.9, 12),
           new THREE.MeshBasicMaterial({ visible: false })
         );
         hitCollider.position.set(px, 0.8, pz);
@@ -237,9 +234,9 @@ export default function WhackADroneGame({
           active: false,
           isGolden: false,
           timer: 0,
-          yOffset: -0.4,
+          yOffset: -0.45,
           droneGroup,
-          rotorMesh,
+          droneRig,
           hitCollider
         };
         hitCollider.userData.pod = pod;
@@ -247,6 +244,21 @@ export default function WhackADroneGame({
       }
     }
     podsRef.current = createdPods;
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      let zapped = 0;
+      createdPods.forEach((p) => {
+        if (p.active) {
+          whackPod(p);
+          zapped++;
+        }
+      });
+      stateRef.current.timeLeft = Math.min(45, stateRef.current.timeLeft + 4);
+      const bonus = 120 + zapped * 35;
+      addScore(bonus);
+      stage.spawnFloatingText(`EMP SWARM SWEEP +${bonus}! (+4s)`, 0, 2.0, 0, '#38bdf8', { scale: 1.35 });
+    });
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -290,6 +302,7 @@ export default function WhackADroneGame({
       if (gameStateRef.current !== 'playing') return;
 
       const st = stateRef.current;
+      director.step(dt);
       st.timeLeft -= dt;
       const nextTime = Math.max(0, Math.ceil(st.timeLeft));
       if (nextTime !== lastTimeShownRef.current) {
@@ -304,32 +317,35 @@ export default function WhackADroneGame({
 
       st.spawnTimer -= dt;
       if (st.spawnTimer <= 0) {
-        st.spawnTimer = 0.42 + Math.random() * 0.35;
+        st.spawnTimer = Math.max(0.28, (0.45 + Math.random() * 0.3) * director.getSpawnIntervalScale());
         const inactive = createdPods.filter((p) => !p.active);
         if (inactive.length > 0) {
           const pick = inactive[Math.floor(Math.random() * inactive.length)];
           pick.active = true;
-          pick.isGolden = Math.random() < 0.2;
-          pick.timer = 0.95 + Math.random() * 0.45;
-          const bodyMesh = pick.droneGroup.children[0] as THREE.Mesh;
-          const mat = bodyMesh.material as THREE.MeshStandardMaterial;
-          mat.color.setHex(pick.isGolden ? 0xfacc15 : 0xd946ef);
-          mat.emissive.setHex(pick.isGolden ? 0xeab308 : 0xa21caf);
+          pick.isGolden = Math.random() < 0.22;
+          pick.timer = Math.max(0.75, (1.05 + Math.random() * 0.4) / Math.max(0.85, director.getPaceMultiplier()));
+          const shellMesh = pick.droneRig.group.children[0] as THREE.Mesh | undefined;
+          if (shellMesh && shellMesh.material instanceof THREE.MeshPhysicalMaterial) {
+            shellMesh.material.color.setHex(pick.isGolden ? 0xfacc15 : 0xd946ef);
+            shellMesh.material.emissive.setHex(pick.isGolden ? 0xeab308 : 0xa21caf);
+          }
         }
       }
 
       for (const p of createdPods) {
-        p.rotorMesh.rotation.y += dt * 18;
+        p.droneRig.rotorL.rotation.z += dt * 18;
+        p.droneRig.rotorR.rotation.z -= dt * 18;
         if (p.active) {
           p.timer -= dt;
           if (p.timer <= 0) {
             p.active = false;
             st.combo = 0;
             setCombo(0);
+            recordMistake(0.45);
           }
         }
-        const targetY = p.active ? 0.92 : -0.45;
-        p.yOffset = THREE.MathUtils.damp(p.yOffset, targetY, 14, dt);
+        const targetY = p.active ? 0.55 : -0.65;
+        p.yOffset = THREE.MathUtils.damp(p.yOffset, targetY, 15, dt);
         p.droneGroup.position.y = p.yOffset;
       }
     });
@@ -340,13 +356,13 @@ export default function WhackADroneGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [scoreRef, triggerGameOver, whackPod]);
+  }, [addScore, director, recordMistake, scoreRef, triggerGameOver, whackPod]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-fuchsia-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-fuchsia-400">
             <Hammer className="w-3.5 h-3.5" /> SKOR: {score}

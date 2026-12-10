@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Swords, ShieldAlert, Check, Play, Trophy } from 'lucide-react';
+import { Clock, Cpu, Flame, Play, ShieldAlert, Swords, Trophy, Check } from 'lucide-react';
 import { PlayerProfile } from '../../types';
 import {
   BOSS_RAID_MILESTONES,
   claimBossRaidMilestone,
+  getWeeklyResetCountdown,
   getWorldBossState,
+  ROTATING_WEEKLY_BOSSES,
   WORLD_BOSS_UPDATED_EVENT,
   WorldBossState,
 } from '../../services/bossRaidService';
+import { getSkillTreeLevels, getTotalSkillPower } from '../../services/hangarSkillTreeService';
+import { ACTIVE_SKILL_CATALOG } from '../../utils/hangarRuntime3D';
 import { progressionService } from '../../services/progressionService';
 import { economyService } from '../../services/economyService';
 import { audioController } from '../../sdk/audioController';
@@ -41,6 +45,14 @@ export const BossRaidTrackerPanel: React.FC<BossRaidTrackerPanelProps> = ({
   }, [profile]);
 
   const hpPct = Math.max(0, Math.min(100, Math.round((bossState.bossHpRemaining / bossState.bossMaxHp) * 100)));
+  const resetTimer = getWeeklyResetCountdown();
+  const weakSkill = ACTIVE_SKILL_CATALOG[bossState.weakSkillId] || ACTIVE_SKILL_CATALOG.emp;
+  const playerSkillPower = getTotalSkillPower(getSkillTreeLevels(profile));
+  const nextBossPreview =
+    ROTATING_WEEKLY_BOSSES[
+      (ROTATING_WEEKLY_BOSSES.findIndex((b) => b.bossId === bossState.bossId) + 1) %
+        ROTATING_WEEKLY_BOSSES.length
+    ];
 
   const handleClaimMilestone = async (milestoneId: string) => {
     if (claimingId) return;
@@ -91,31 +103,60 @@ export const BossRaidTrackerPanel: React.FC<BossRaidTrackerPanelProps> = ({
       <div className="p-6 rounded-3xl bg-surface-card border border-cyan-500/30 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-rose-400 font-bold uppercase">
-              <ShieldAlert size={14} />
-              <span>World Boss Mingguan</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-bold uppercase tabular-nums">
+              <span className="inline-flex items-center gap-1 text-rose-400">
+                <ShieldAlert size={14} />
+                World Boss Mingguan ({bossState.bossElement})
+              </span>
               <span aria-hidden="true" className="text-text-muted">·</span>
-              <span className="text-cyan-400">Siklus Overclock #{bossState.bossOverclockCycle}</span>
+              <span style={{ color: bossState.accentHex }}>Siklus #{bossState.bossOverclockCycle}</span>
+              <span aria-hidden="true" className="text-text-muted">·</span>
+              <span className="inline-flex items-center gap-1 text-amber-400">
+                <Clock size={12} />
+                Reset {resetTimer.label}
+              </span>
             </div>
             <h2 className="text-xl sm:text-2xl font-display font-black text-text-primary uppercase tracking-wide">
               {bossState.bossName}
             </h2>
             <p className="text-xs sm:text-sm text-text-secondary">
-              {bossState.bossTitle}. Serang inti Titan di Arena 3D Flagship, hindari sapuan laser, dan capai milestone damage untuk membuka Banner Titan Slayer &amp; Lencana Langka.
+              {bossState.bossTitle}. Pecahkan Armor Stagger Gauge untuk 2.2x damage kritis dan klaim Banner &amp; Lencana Titan Slayer.
             </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                <Flame size={13} style={{ color: weakSkill.accentHex }} />
+                Kelemahan: <strong style={{ color: weakSkill.accentHex }}>{weakSkill.name}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                <Cpu size={13} className="text-cyan-400" />
+                Modifikator: <strong className="text-text-primary">{bossState.modifierName}</strong>
+              </span>
+              <span className="text-text-muted tabular-nums">
+                Skill Power Anda: Lv.{playerSkillPower} / Rec Lv.{bossState.recommendedPower}
+              </span>
+            </div>
           </div>
 
-          <button
-            onClick={() => {
-              audioController.playPowerup();
-              navigate('/game/boss-raid');
-            }}
-            data-testid="launch-boss-raid-btn"
-            className="min-h-[48px] px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-mono font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Play size={16} fill="currentColor" />
-            <span>Serbu Arena 3D</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+            <button
+              onClick={() => navigate('/hangar')}
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-surface-subtle hover:bg-surface-hover border border-border-subtle text-text-primary font-mono font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Cpu size={15} className="text-cyan-400" />
+              <span>Upgrade Skill</span>
+            </button>
+            <button
+              onClick={() => {
+                audioController.playPowerup();
+                navigate('/game/boss-raid');
+              }}
+              data-testid="launch-boss-raid-btn"
+              className="min-h-[48px] px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-mono font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 cursor-pointer whitespace-nowrap"
+            >
+              <Play size={16} fill="currentColor" />
+              <span>Serbu Arena 3D</span>
+            </button>
+          </div>
         </div>
 
         {/* Boss HP & Player Contribution */}
@@ -133,6 +174,9 @@ export const BossRaidTrackerPanel: React.FC<BossRaidTrackerPanelProps> = ({
                 style={{ width: `${hpPct}%` }}
               />
             </div>
+            <p className="text-[11px] font-mono text-text-muted">
+              {bossState.modifierDesc} · Rotasi Berikutnya: <strong className="text-text-secondary">{nextBossPreview.bossName}</strong>
+            </p>
           </div>
 
           <div className="px-4 py-3 rounded-2xl bg-surface-subtle border border-border-subtle flex items-center justify-between font-mono tabular-nums">

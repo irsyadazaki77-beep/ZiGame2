@@ -6,6 +6,9 @@ import { audioController } from '../../sdk/audioController';
 import { useGameEngine } from '../../sdk';
 import { inputManager } from '../../services/inputService';
 import { ThreeStageController, type CameraPreset3D, type QualityLevel3D } from '../../utils/threeStage';
+import { computeFairRadius, checkNearMissGraze } from '../../utils/gameLogic3D';
+import { buildPowerUpOrb3D } from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { screenShake } from '../../utils/screenShake';
 import { GameOverlay } from '../gameplay/GameOverlay';
 import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
@@ -19,6 +22,7 @@ interface SpaceHazard3D {
   speed: number;
   type: 'asteroid' | 'star' | 'shield' | 'laserRing';
   radius: number;
+  grazed: boolean;
   rotSpeed: THREE.Vector3;
 }
 
@@ -49,15 +53,16 @@ function buildStarfighter(isSoftwareGl: boolean): {
   thrusterR: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
 
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f0,
-    metalness: 0.78,
-    roughness: 0.2,
-    clearcoat: 0.9
+    color: hangar.skinId === 'default' ? 0xe2e8f0 : hangar.primaryHex,
+    metalness: hangar.pbr.metalness,
+    roughness: hangar.pbr.roughness,
+    clearcoat: hangar.pbr.clearcoat
   });
   const wingMat = new THREE.MeshStandardMaterial({
-    color: 0x06b6d4,
+    color: hangar.primaryHex,
     metalness: 0.68,
     roughness: 0.26
   });
@@ -173,36 +178,9 @@ function buildHazardMesh(type: SpaceHazard3D['type']): THREE.Group {
     );
     g.add(rock, core);
   } else if (type === 'star') {
-    const star = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.55, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xfacc15,
-        emissiveIntensity: 2.0,
-        roughness: 0.15
-      })
-    );
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.72, 0.045, 8, 24),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.85,
-        roughness: 0.2
-      })
-    );
-    g.add(star, halo);
+    return buildPowerUpOrb3D('boost', 1.15).group;
   } else if (type === 'shield') {
-    const orb = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.52, 1),
-      new THREE.MeshStandardMaterial({
-        color: 0x67e8f9,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 1.9,
-        roughness: 0.12
-      })
-    );
-    g.add(orb);
+    return buildPowerUpOrb3D('shield', 1.15).group;
   } else {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.25, 0.14, 10, 28),
@@ -228,7 +206,10 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
     resumeGame,
     countdown,
     gameStateRef,
-    scoreRef
+    scoreRef,
+    director,
+    recordGraze,
+    recordMistake
   } = useGameEngine({
     gameId: 'cosmicdodge',
     onScoreUpdate,
@@ -410,7 +391,7 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
     // Instanced HDR Starfield Tunnel (120 stars)
     const starCount = 120;
     const starInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.08, 0.08, 1.7),
+      new RoundedBoxGeometry(0.08, 0.08, 1.7, 2, 0.03),
       new THREE.MeshStandardMaterial({
         color: 0xbae6fd,
         emissive: 0x38bdf8,
@@ -510,12 +491,32 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
         speed: 24 + (idx % 4) * 3,
         type: t,
         radius: t === 'laserRing' ? 1.2 : t === 'asteroid' ? 0.92 : 0.72,
+        grazed: false,
         rotSpeed: new THREE.Vector3(
           (Math.random() - 0.5) * 2.5,
           (Math.random() - 0.5) * 2.5,
           (Math.random() - 0.5) * 2.5
         )
       });
+    });
+
+    // Register AA Overdrive Ultimate: Hyper-Warp Nova Purge
+    stage.setOverdriveHandler(() => {
+      const st = shipStateRef.current;
+      st.warpEnergy = 100;
+      st.shields = Math.min(3, st.shields + 1);
+      st.invulnTimer = Math.max(st.invulnTimer, 2.2);
+      setWarpCharge(100);
+      setShields(st.shields);
+      for (const h of hazardPool) {
+        if ((h.type === 'asteroid' || h.type === 'laserRing') && h.z > -75 && h.z < 5) {
+          stage.debris.spawn(h.x, h.y, h.z, 8, 0x22d3ee, 9);
+          h.z = -125 - Math.random() * 25;
+          h.grazed = false;
+        }
+      }
+      updateScore(scoreRef.current + 220);
+      showBanner('WARP NOVA OVERDRIVE! +220');
     });
 
     let uiTimer = 0;
@@ -554,7 +555,8 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
           st.warpEnergy = Math.min(100, st.warpEnergy + 14 * delta);
         }
 
-        const speedScale = (1 + scoreRef.current * 0.0012) * (wantsWarp ? 1.85 : 1.0);
+        director.tick(delta);
+        const speedScale = (1 + scoreRef.current * 0.0012) * director.getSpeedMultiplier(1.0) * (wantsWarp ? 1.85 : 1.0);
 
         const dx = st.targetX - st.x;
         const dy = st.targetY - st.y;
@@ -587,19 +589,25 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
         }
         starInst.instanceMatrix.needsUpdate = true;
 
-        // Update Hazards & Collectibles
+        // Update Hazards & Collectibles (generous pickup magnet + fair hazard hurtbox + near-miss graze)
         for (const h of hazardPool) {
           h.z += h.speed * speedScale * delta;
           h.mesh.position.set(h.x, h.y, h.z);
           h.mesh.rotation.x += h.rotSpeed.x * delta;
           h.mesh.rotation.y += h.rotSpeed.y * delta;
 
-          if (Math.abs(h.z) < 1.15) {
+          if (Math.abs(h.z) < 1.2) {
             const dist = Math.hypot(h.x - st.x, h.y - st.y);
-            if (dist < h.radius + 0.55) {
+            const isPickup = h.type === 'star' || h.type === 'shield';
+            const hitThreshold = isPickup
+              ? computeFairRadius(h.radius + 0.62, 'pickupMagnet')
+              : computeFairRadius(h.radius + 0.52, 'playerHurtbox');
+
+            if (dist < hitThreshold) {
               if (h.type === 'star') {
                 st.combo = Math.min(8, st.combo + 1);
                 setCombo(st.combo);
+                director.recordSuccess(0.9);
                 if (st.combo > 1) {
                   audioController.playCombo(st.combo);
                 } else {
@@ -607,6 +615,7 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
                 }
                 const pts = 20 * st.combo;
                 updateScore(scoreRef.current + pts);
+                stage.registerStyleAction(70, 12, 'HYPER STAR');
                 stage.particles.burst(h.x, h.y, 0, 18, 0xfacc15, 7);
                 stage.spawnFloatingText(
                   st.combo > 1 ? `+${pts} x${st.combo}` : `+${pts}`,
@@ -619,30 +628,45 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
                 stage.cameraRig.kickFov(2.5);
                 showBanner(`HYPER STAR +${pts} (x${st.combo})`);
                 h.z = -125 - Math.random() * 25;
+                h.grazed = false;
                 h.x = (Math.random() - 0.5) * BOUNDS_X * 1.9;
                 h.y = (Math.random() - 0.5) * BOUNDS_Y * 1.9;
               } else if (h.type === 'shield') {
                 audioController.playPowerup();
                 st.shields = Math.min(3, st.shields + 1);
                 setShields(st.shields);
+                stage.registerStyleAction(85, 16, 'SHIELD CELL');
                 stage.particles.burst(h.x, h.y, 0, 22, 0x22d3ee, 7);
                 stage.spawnFloatingText('SHIELD +1!', h.x, h.y + 0.6, 0, '#22d3ee', { scale: 1.2 });
                 showBanner('PERISAI PLASMA +1!');
                 h.z = -140;
+                h.grazed = false;
               } else if (!wantsWarp && st.invulnTimer <= 0) {
+                recordMistake();
                 if (st.shields > 0) {
                   st.shields -= 1;
-                  st.invulnTimer = 1.4;
+                  st.invulnTimer = 1.5;
                   st.combo = 1;
                   setShields(st.shields);
                   setCombo(1);
                   audioController.playShield();
                   screenShake.trigger('medium');
-                  stage.cameraRig.addTrauma(0.65);
+                  stage.triggerImpactJuice({
+                    x: st.x,
+                    y: st.y,
+                    z: 0,
+                    colorHex: 0x38bdf8,
+                    hitStopSec: 0.04,
+                    trauma: 0.65,
+                    chromatic: 0.72,
+                    shockwaveRadius: 4.5,
+                    debrisCount: 14
+                  });
                   stage.particles.burst(st.x, st.y, 0, 30, 0xef4444, 9);
                   stage.spawnFloatingText('SHIELD BLOCKED!', st.x, st.y + 0.7, 0, '#38bdf8', { scale: 1.15 });
                   showBanner('PERISAI MENAHAN METEOR!');
                   h.z = -130;
+                  h.grazed = false;
                 } else {
                   audioController.playGameOver();
                   screenShake.trigger('heavy');
@@ -652,11 +676,15 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
                   break;
                 }
               }
+            } else if (!isPickup && !h.grazed && checkNearMissGraze(dist, hitThreshold, 0.85)) {
+              h.grazed = true;
+              recordGraze(30, 'WARP GRAZE +30', st.x, st.y + 0.7, 0);
             }
           }
 
           if (h.z > 8) {
             h.z = -120 - Math.random() * 30;
+            h.grazed = false;
             h.x = (Math.random() - 0.5) * BOUNDS_X * 1.9;
             h.y = (Math.random() - 0.5) * BOUNDS_Y * 1.9;
           }
@@ -721,13 +749,16 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
       stage.cameraRig.updateDynamicFov(camera, 62, speedRatio, delta, 14);
       stage.cameraRig.applyTraumaToCamera(camera, _camSmoothPos, delta, 0.45);
       camera.lookAt(_camLook);
+      if (view === 'chase') {
+        camera.rotateZ(fighter.group.rotation.z * 0.25);
+      }
     });
 
     return () => {
       stageRef.current = null;
       stage.dispose();
     };
-  }, [gameStateRef, scoreRef, showBanner, triggerGameOver, updateScore]);
+  }, [director, gameStateRef, recordGraze, recordMistake, scoreRef, showBanner, triggerGameOver, updateScore]);
 
   return (
     <div
@@ -739,7 +770,7 @@ export default function CosmicDodgeGame({ onScoreUpdate, onGameOver, highScore }
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD */}
-      <div className="absolute top-3 left-4 right-4 flex items-center justify-between pointer-events-none z-10">
+      <div className="absolute top-3 left-4 right-28 sm:right-32 flex items-center justify-between pointer-events-none z-10">
         <div className="flex items-center gap-3 bg-slate-950/90 border border-white/10 px-3.5 py-2 rounded-xl text-xs font-mono tabular-nums">
           <span className="text-cyan-400 font-semibold flex items-center gap-1">
             <Shield className="w-3.5 h-3.5" />

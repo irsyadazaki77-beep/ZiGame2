@@ -125,131 +125,59 @@ export default function ChallengesPage({
       exit={{ opacity: 0, y: -10 }}
       className="space-y-6 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6"
     >
-      {/* Visual Header Banner */}
-      <section className="relative rounded-3xl overflow-hidden border border-cyan-500/25 bg-surface-card flex flex-col justify-center px-6 md:px-10 py-8 shadow-sm">
-        <div className="absolute inset-0 bg-gradient-to-r from-surface-card via-surface-card/90 to-transparent z-10" />
-        <div className="absolute inset-0 z-0 bg-gradient-to-r from-cyan-500/8 to-indigo-500/8" style={{ backgroundImage: 'radial-gradient(circle at 100% 50%, rgba(34, 211, 238, 0.10), transparent 50%), radial-gradient(circle at 0% 100%, rgba(99, 102, 241, 0.08), transparent 50%)' }} />
-
-        <div className="relative z-20 max-w-2xl space-y-2">
-          <div className="text-cyan-400 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
-            <Trophy size={13} className="text-cyan-400" />
-            <span>Musim 3: Neon Ascension · Arena Kompetitif</span>
-          </div>
-          <h1 className="text-xl md:text-3xl font-black tracking-wider text-text-primary font-display uppercase">
-            TANTANGAN &amp; <span className="text-cyan-400">KOMPETISI NEON AA</span>
+      {/* Minimalist Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.07] pb-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-text-primary">
+            Tantangan &amp; Musim
           </h1>
-          <p className="text-text-secondary text-xs sm:text-sm leading-relaxed font-sans max-w-lg">
-            Selesaikan misi harian, taklukkan Boss Raid 3D, panjat Liga Turnamen Mingguan, dan buka 50 tier hadiah Battle Pass Season 3.
+          <p className="text-sm text-text-muted max-w-xl">
+            Selesaikan misi harian, Boss Raid 3D, turnamen mingguan, dan buka hadiah Battle Pass.
           </p>
         </div>
-      </section>
 
-      {/* Filter Tabs Navigation */}
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar snap-x flex-nowrap pb-2 border-b border-border-subtle">
-        <button
-          onClick={() => { audio.playHit(); setTab('daily'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'daily' ? 'bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/30' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Clock size={13} /> Tantangan Harian
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('weekly'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'weekly' ? 'bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/30' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Calendar size={13} /> Mingguan
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('missions'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'missions' ? 'bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/30' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Target size={13} /> Misi Harian
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('special'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'special' ? 'bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/30' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Sparkles size={13} /> Spesial Season
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('quests'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'quests' ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Gift size={13} /> Pas Tantangan
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('friends'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'friends' ? 'bg-indigo-500/15 text-indigo-500 dark:text-indigo-400 border border-indigo-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-        >
-          <Swords size={13} className="text-indigo-400" /> Tantangan Teman
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('campaign'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'campaign' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-          data-testid="tab-campaign"
-        >
-          <Award size={13} className="text-cyan-400" /> Campaign 3D
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('league'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'league' ? 'bg-purple-500/15 text-purple-400 border border-purple-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-          data-testid="tab-league-guilds"
-        >
-          <Users size={13} className="text-purple-400" /> Turnamen &amp; Guild
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('bossraid'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'bossraid' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-          data-testid="tab-boss-raid"
-        >
-          <ShieldAlert size={13} className="text-rose-400" /> Boss Raid 3D
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('battlepass'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'battlepass' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-          data-testid="tab-battlepass"
-        >
-          <Trophy size={13} className="text-cyan-400" /> Battle Pass S3
-        </button>
-        <button
-          onClick={() => { audio.playHit(); setTab('ugc'); }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-mono font-bold uppercase transition whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-1.5 ${
-            tab === 'ugc' ? 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 border border-emerald-500/35 font-black shadow-xs' : 'text-text-muted hover:text-text-primary border border-transparent'
-          }`}
-          data-testid="tab-ugc-editor"
-        >
-          <Sparkles size={13} className="text-emerald-400" /> Level Creator
-        </button>
+        {completedCount > 0 && (
+          <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs font-medium text-amber-300 inline-flex items-center gap-2 self-start md:self-auto">
+            <Sparkle size={13} className="text-amber-400" />
+            <span>{completedCount} hadiah siap diklaim</span>
+          </div>
+        )}
       </div>
 
-      {/* Claim Indicator Notification if any claim is pending */}
-      {completedCount > 0 && (
-        <div className="p-3 bg-amber-500/5 border border-amber-500/20 rounded-2xl flex items-center justify-between">
-          <span className="text-[11px] font-mono text-amber-400 uppercase tracking-wide flex items-center gap-2">
-            <Sparkle size={13} className="text-amber-400 animate-spin" />
-            Ada {completedCount} tantangan selesai yang siap diklaim!
-          </span>
-        </div>
-      )}
+      {/* Filter Tabs Navigation */}
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar snap-x flex-nowrap pb-2">
+        {[
+          { id: 'daily' as const, label: 'Harian', icon: Clock },
+          { id: 'weekly' as const, label: 'Mingguan', icon: Calendar },
+          { id: 'missions' as const, label: 'Misi', icon: Target },
+          { id: 'special' as const, label: 'Musim', icon: Sparkles },
+          { id: 'quests' as const, label: 'Pas Tantangan', icon: Gift },
+          { id: 'friends' as const, label: 'Duel Teman', icon: Swords },
+          { id: 'campaign' as const, label: 'Kampanye 3D', icon: Award, testId: 'tab-campaign' },
+          { id: 'league' as const, label: 'Turnamen & Guild', icon: Users, testId: 'tab-league-guilds' },
+          { id: 'bossraid' as const, label: 'Boss Raid 3D', icon: ShieldAlert, testId: 'tab-boss-raid' },
+          { id: 'battlepass' as const, label: 'Battle Pass', icon: Trophy, testId: 'tab-battlepass' },
+          { id: 'ugc' as const, label: 'Level Creator', icon: Sparkles, testId: 'tab-ugc-editor' },
+        ].map((item) => {
+          const Icon = item.icon;
+          const isActive = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => { audio.playHit(); setTab(item.id); }}
+              data-testid={item.testId}
+              className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 snap-start cursor-pointer inline-flex items-center gap-1.5 ${
+                isActive
+                  ? 'bg-white text-zinc-950 font-semibold'
+                  : 'bg-surface-card border border-border-subtle text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <Icon size={13} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Main Grid View */}
       <div className="pt-2">

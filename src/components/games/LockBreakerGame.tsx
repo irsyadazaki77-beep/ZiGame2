@@ -10,7 +10,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  MotionRibbonPool3D
+  MotionRibbonPool3D,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Lock, Unlock, Zap } from 'lucide-react';
 
@@ -56,43 +57,44 @@ export default function LockBreakerGame({
   });
   const needleTrailRef = useRef<MotionRibbonPool3D | null>(null);
 
-  const crackActivePin = useCallback((isOverdrive = false) => {
+  const crackActivePin = useCallback((isOverdrive = false, isPinpoint = false) => {
     const st = lockRef.current;
     const stage = stageRef.current;
     st.dir *= -1;
     st.pinsRemaining -= 1;
 
     const styleSnap = stage?.registerStyleAction(
-      isOverdrive ? 180 : 105,
-      isOverdrive ? 0 : 20,
-      isOverdrive ? 'QUANTUM CRACK' : 'PIN CRACKED'
+      isOverdrive ? 180 : isPinpoint ? 155 : 105,
+      isOverdrive ? 0 : isPinpoint ? 26 : 18,
+      isOverdrive ? 'QUANTUM CRACK' : isPinpoint ? 'PERFECT TUMBLER!' : 'PIN CRACKED'
     );
     const mult = styleSnap?.multiplier ?? 1;
-    const earned = Math.round((isOverdrive ? 80 : 30 * st.vault) * mult);
+    const basePts = isOverdrive ? 80 : isPinpoint ? 45 * st.vault : 30 * st.vault;
+    const earned = Math.round(basePts * mult);
     addScore(earned);
 
     const tx = Math.cos(st.targetAngle) * 3.1;
     const tz = Math.sin(st.targetAngle) * 3.1;
-    audioController.playSpatialSfx(isOverdrive ? 'powerup' : 'score', tx / 4, 1 + st.vault * 0.04);
-    stage?.particles.burst(tx, 0.7, tz, isOverdrive ? 36 : 24, isOverdrive ? 0x22d3ee : 0xf59e0b, 7.5);
+    audioController.playSpatialSfx(isOverdrive || isPinpoint ? 'powerup' : 'score', tx / 4, 1 + st.vault * 0.04);
+    stage?.particles.burst(tx, 0.7, tz, isOverdrive || isPinpoint ? 34 : 24, isOverdrive ? 0x22d3ee : 0xf59e0b, 7.5);
     stage?.triggerImpactJuice({
       x: tx,
       y: 0.7,
       z: tz,
-      colorHex: isOverdrive ? 0x22d3ee : 0xf59e0b,
-      debrisCount: isOverdrive ? 18 : 10,
-      trauma: isOverdrive ? 0.42 : 0.25,
-      hitStopSec: isOverdrive ? 0.05 : 0.025,
-      fovKick: isOverdrive ? 4.5 : 1.8,
-      shockwaveRadius: isOverdrive ? 4.2 : 2.5
+      colorHex: isOverdrive ? 0x22d3ee : isPinpoint ? 0xfde047 : 0xf59e0b,
+      debrisCount: isOverdrive ? 18 : isPinpoint ? 14 : 10,
+      trauma: isOverdrive ? 0.42 : isPinpoint ? 0.34 : 0.25,
+      hitStopSec: isOverdrive ? 0.05 : isPinpoint ? 0.038 : 0.024,
+      fovKick: isOverdrive ? 4.5 : isPinpoint ? 3.0 : 1.8,
+      shockwaveRadius: isOverdrive ? 4.2 : isPinpoint ? 3.4 : 2.5
     });
     stage?.spawnFloatingText(
-      isOverdrive ? `QUANTUM CRACK +${earned}` : `CLICK +${earned}`,
+      isOverdrive ? `QUANTUM CRACK +${earned}` : isPinpoint ? `PERFECT! +${earned}` : `CLICK +${earned}`,
       tx,
       1.45,
       tz,
-      isOverdrive ? '#22d3ee' : '#facc15',
-      { scale: isOverdrive ? 1.3 : 1.1 }
+      isOverdrive ? '#22d3ee' : isPinpoint ? '#fde047' : '#facc15',
+      { scale: isOverdrive || isPinpoint ? 1.3 : 1.1 }
     );
 
     if (st.pinsRemaining <= 0) {
@@ -137,8 +139,8 @@ export default function LockBreakerGame({
     let diff = Math.abs(st.needleAngle - st.targetAngle) % (Math.PI * 2);
     if (diff > Math.PI) diff = Math.PI * 2 - diff;
 
-    if (diff < 0.34) {
-      crackActivePin(false);
+    if (diff < 0.38) {
+      crackActivePin(false, diff < 0.14);
     } else {
       stage?.particles.burst(0, 0.8, 0, 38, 0xef4444, 9.5);
       stage?.triggerImpactJuice({
@@ -257,7 +259,7 @@ export default function LockBreakerGame({
     centerHub.castShadow = true;
 
     // 12 Mechanical Tumbler Gear Spokes around the Vault
-    const spokeGeo = new THREE.BoxGeometry(0.24, 0.28, 0.88);
+    const spokeGeo = createRoundedBoxGeometry(0.24, 0.28, 0.88, 0.06, 2);
     for (let s = 0; s < 12; s++) {
       const ang = (s / 12) * Math.PI * 2;
       const spoke = new THREE.Mesh(spokeGeo, steelMat);
@@ -271,10 +273,13 @@ export default function LockBreakerGame({
 
     const targetOrb = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.46, 0),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0xfacc15,
         emissive: 0xf59e0b,
-        emissiveIntensity: 1.05
+        emissiveIntensity: 1.05,
+        metalness: 0.5,
+        roughness: 0.12,
+        clearcoat: 1.0
       })
     );
     const targetHalo = new THREE.Mesh(
@@ -286,11 +291,14 @@ export default function LockBreakerGame({
     stage.scene.add(targetOrb);
 
     const needleMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.25, 1.15),
-      new THREE.MeshStandardMaterial({
+      createRoundedBoxGeometry(0.28, 0.25, 1.15, 0.08, 2),
+      new THREE.MeshPhysicalMaterial({
         color: 0x22d3ee,
         emissive: 0x06b6d4,
-        emissiveIntensity: 1.05
+        emissiveIntensity: 1.1,
+        metalness: 0.65,
+        roughness: 0.14,
+        clearcoat: 1.0
       })
     );
     stage.scene.add(needleMesh);
@@ -344,7 +352,7 @@ export default function LockBreakerGame({
         onPointerDown={attemptStrike}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-amber-400">
             <Lock className="w-3.5 h-3.5" /> BRANKAS #{vaultLevel}

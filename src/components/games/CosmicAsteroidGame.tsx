@@ -14,6 +14,13 @@ import {
   buildStarfighter3D,
   MotionRibbonPool3D
 } from '../../utils/threeStage';
+import {
+  computeFairRadius,
+  sweptCircleHit2D,
+  checkNearMissGraze
+} from '../../utils/gameLogic3D';
+import { buildContactShadowPlane3D } from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { Flame, Compass, Sparkles } from 'lucide-react';
 
 interface Asteroid3D {
@@ -24,6 +31,7 @@ interface Asteroid3D {
   vz: number;
   sizeTier: 3 | 2 | 1; // 3=Large, 2=Medium, 1=Small
   radius: number;
+  grazed: boolean;
   rotVel: THREE.Vector3;
 }
 
@@ -31,6 +39,9 @@ interface PlasmaShot3D {
   mesh: THREE.Mesh;
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
+  wrapped: boolean;
   vx: number;
   vz: number;
   life: number;
@@ -42,10 +53,12 @@ const WRAP_Z = 8.5;
 function buildAsteroidGroup3D(sizeTier: 3 | 2 | 1): THREE.Group {
   const g = new THREE.Group();
   const radius = sizeTier === 3 ? 1.35 : sizeTier === 2 ? 0.82 : 0.45;
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: sizeTier === 3 ? 0x64748b : sizeTier === 2 ? 0x94a3b8 : 0xcbd5e1,
-    roughness: 0.78,
-    metalness: 0.22,
+  const rockMat = new THREE.MeshPhysicalMaterial({
+    color: sizeTier === 3 ? 0x475569 : sizeTier === 2 ? 0x64748b : 0x94a3b8,
+    roughness: 0.62,
+    metalness: 0.38,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.35,
     flatShading: true
   });
   const veinMat = new THREE.MeshStandardMaterial({
@@ -88,7 +101,9 @@ export default function CosmicAsteroidGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    recordGraze,
+    recordMistake
   } = useGameEngine({
     gameId: 'cosmic-asteroid',
     onGameOver,
@@ -254,31 +269,33 @@ export default function CosmicAsteroidGame({
     starInst.instanceMatrix.needsUpdate = true;
     stage.scene.add(starInst);
 
-    const ship = buildStarfighter3D(0x06b6d4, 0xf59e0b, stage.isSoftwareGl);
-    // HDR glowing engine core for bloom thruster flare
+    const hangar = getResolvedHangarVisuals();
+    const ship = buildStarfighter3D(hangar.primaryNum, hangar.accentNum, stage.isSoftwareGl);
+    // HDR glowing engine core tinted with Hangar trail color
     const flameMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xf59e0b,
+      color: hangar.trailNum,
+      emissive: hangar.trailNum,
       emissiveIntensity: 2.35,
       roughness: 0.1
     });
     ship.thrusterL.material = flameMat;
     ship.thrusterR.material = flameMat;
+    ship.group.add(buildContactShadowPlane3D(2.1, 2.5, 0.42));
     ship.group.position.set(0, 0.7, 0);
     stage.scene.add(ship.group);
 
-    // AA Plasma Ion Ribbon Trail
+    // AA Plasma Ion Ribbon Trail matching Hangar 3D trail
     const ionRibbon = new MotionRibbonPool3D(stage.scene, {
       segments: stage.isSoftwareGl ? 10 : 18,
       radius: 0.18,
       decayRate: 4.5,
-      color: 0xf59e0b,
+      color: hangar.trailNum,
     });
 
     const shotGeo = new THREE.SphereGeometry(0.16, 10, 10);
     const shotMat = new THREE.MeshStandardMaterial({
-      color: 0x67e8f9,
-      emissive: 0x06b6d4,
+      color: hangar.accentNum,
+      emissive: hangar.accentNum,
       emissiveIntensity: 2.35,
       roughness: 0.1
     });
@@ -288,7 +305,7 @@ export default function CosmicAsteroidGame({
         const mesh = new THREE.Mesh(shotGeo, shotMat);
         mesh.visible = false;
         stage.scene.add(mesh);
-        return { mesh, x: 0, z: 0, vx: 0, vz: 0, life: 1.1 };
+        return { mesh, x: 0, z: 0, prevX: 0, prevZ: 0, wrapped: false, vx: 0, vz: 0, life: 1.1 };
       },
       (sh) => {
         sh.mesh.visible = false;
@@ -311,11 +328,13 @@ export default function CosmicAsteroidGame({
             vz: 0,
             sizeTier: tier,
             radius: tier === 3 ? 1.3 : tier === 2 ? 0.8 : 0.45,
+            grazed: false,
             rotVel: new THREE.Vector3(0, 0, 0)
           };
         },
         (a) => {
           a.mesh.visible = false;
+          a.grazed = false;
         },
         prewarm
       );
@@ -353,32 +372,59 @@ export default function CosmicAsteroidGame({
         const az = Math.sin(angle) * 5.8;
         spawnAsteroid(ax, az, 3);
       }
+      // Every 3rd sector spawns a towering Crystal Monolith Core cluster!
+      if (sec > 0 && sec % 3 === 0) {
+        const bossRock = asteroidPools[3].acquire();
+        bossRock.x = 0;
+        bossRock.z = -6.8;
+        bossRock.vx = 1.6;
+        bossRock.vz = 1.1;
+        bossRock.radius = 1.85;
+        bossRock.mesh.scale.setScalar(1.45);
+        bossRock.mesh.position.set(bossRock.x, 0.75, bossRock.z);
+        bossRock.mesh.visible = true;
+        stage.spawnFloatingText(`SEKTOR ${sec} · CRYSTAL MONOLITH!`, 0, 2.1, -3, '#fbbf24', { scale: 1.4 });
+      }
     };
 
     let thrustParticleAcc = 0;
     let ribbonAcc = 0;
+    let chronoTriShotTimer = 0;
 
-    // Register AA Overdrive Ultimate: Supernova Shockwave Pulse
+    // Register Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
     stage.setOverdriveHandler(() => {
       const s = shipStateRef.current;
-      s.invuln = Math.max(s.invuln, 3.2);
-      let cleared = 0;
-      for (const tier of asteroidTiers) {
-        const pool = asteroidPools[tier];
-        const items = pool.getActiveItems();
-        for (let i = items.length - 1; i >= 0; i--) {
-          const a = items[i];
-          if (Math.hypot(a.x - s.x, a.z - s.z) < 9.5) {
-            stage.debris.spawn(a.x, 0.7, a.z, 10, 0x22d3ee, 9.0);
-            stage.particles.burst(a.x, 0.7, a.z, 14, 0xfacc15, 8);
-            pool.release(i);
-            cleared++;
+      const skill = getResolvedHangarVisuals().skill;
+
+      if (skill.id === 'aegis') {
+        s.invuln = Math.max(s.invuln, skill.durationSec);
+        stage.triggerShockwave(s.x, 0.5, s.z, 0xa855f7, 7.5, 0.55);
+        stage.spawnFloatingText('AEGIS DOME 5.5s!', s.x, 1.8, s.z, '#c084fc', { scale: 1.35 });
+      } else if (skill.id === 'chrono') {
+        chronoTriShotTimer = skill.durationSec;
+        s.invuln = Math.max(s.invuln, 2.2);
+        stage.spawnFloatingText('CHRONO TRI-PLASMA 2x!', s.x, 1.8, s.z, '#fbbf24', { scale: 1.35 });
+      } else {
+        s.invuln = Math.max(s.invuln, 3.2);
+        let cleared = 0;
+        for (const tier of asteroidTiers) {
+          const pool = asteroidPools[tier];
+          const items = pool.getActiveItems();
+          for (let i = items.length - 1; i >= 0; i--) {
+            const a = items[i];
+            if (Math.hypot(a.x - s.x, a.z - s.z) < 10.5) {
+              stage.debris.spawn(a.x, 0.7, a.z, 10, 0x22d3ee, 9.0);
+              stage.particles.burst(a.x, 0.7, a.z, 14, 0xfacc15, 8);
+              a.mesh.scale.setScalar(1);
+              pool.release(i);
+              cleared++;
+            }
           }
         }
+        const bonus = 240 + cleared * 50;
+        addScore(bonus);
+        stage.spawnFloatingText(`ION SUPERNOVA +${bonus}!`, s.x, 1.8, s.z, '#22d3ee', { scale: 1.35 });
       }
-      const bonus = 220 + cleared * 45;
-      addScore(bonus);
-      stage.spawnFloatingText(`SUPERNOVA +${bonus}!`, s.x, 1.8, s.z, '#fde047', { scale: 1.35 });
     });
 
     stage.startLoop((dt, elapsed) => {
@@ -442,24 +488,31 @@ export default function CosmicAsteroidGame({
       ship.shieldMesh.visible = s.invuln > 0;
 
       if (s.invuln > 0) s.invuln -= dt;
+      if (chronoTriShotTimer > 0) chronoTriShotTimer = Math.max(0, chronoTriShotTimer - dt);
 
       stage.setFollowTarget(s.x, 0, s.z, 0.25);
 
-      // Firing plasma cannon
+      // Firing plasma cannon (Chrono Overdrive fires triple-spread plasma fan!)
       s.fireCooldown -= dt;
       if ((keys[' '] || keys['Space'] || keys['z']) && s.fireCooldown <= 0) {
-        s.fireCooldown = 0.2;
-        const dirX = -Math.sin(s.angle);
-        const dirZ = -Math.cos(s.angle);
-        const sh = shotPool.acquire();
-        sh.x = s.x + dirX * 0.9;
-        sh.z = s.z + dirZ * 0.9;
-        sh.vx = dirX * 20 + s.vx * 0.3;
-        sh.vz = dirZ * 20 + s.vz * 0.3;
-        sh.life = 1.1;
-        sh.mesh.position.set(sh.x, 0.7, sh.z);
-        sh.mesh.visible = true;
-        audioController.playSpatialSfx('laser', s.x / WRAP_X, 1.05);
+        s.fireCooldown = chronoTriShotTimer > 0 ? 0.14 : 0.2;
+        const angles = chronoTriShotTimer > 0 ? [s.angle, s.angle - 0.18, s.angle + 0.18] : [s.angle];
+        for (const fireAng of angles) {
+          const dirX = -Math.sin(fireAng);
+          const dirZ = -Math.cos(fireAng);
+          const sh = shotPool.acquire();
+          sh.x = s.x + dirX * 0.9;
+          sh.z = s.z + dirZ * 0.9;
+          sh.prevX = sh.x;
+          sh.prevZ = sh.z;
+          sh.wrapped = false;
+          sh.vx = dirX * 20 + s.vx * 0.3;
+          sh.vz = dirZ * 20 + s.vz * 0.3;
+          sh.life = 1.1;
+          sh.mesh.position.set(sh.x, 0.7, sh.z);
+          sh.mesh.visible = true;
+        }
+        audioController.playSpatialSfx('laser', s.x / WRAP_X, chronoTriShotTimer > 0 ? 1.2 : 1.05);
       }
 
       // Update plasma shots
@@ -471,12 +524,15 @@ export default function CosmicAsteroidGame({
           shotPool.release(i);
           continue;
         }
+        sh.prevX = sh.x;
+        sh.prevZ = sh.z;
         sh.x += sh.vx * dt;
         sh.z += sh.vz * dt;
-        if (sh.x > WRAP_X) sh.x = -WRAP_X;
-        if (sh.x < -WRAP_X) sh.x = WRAP_X;
-        if (sh.z > WRAP_Z) sh.z = -WRAP_Z;
-        if (sh.z < -WRAP_Z) sh.z = WRAP_Z;
+        sh.wrapped = false;
+        if (sh.x > WRAP_X) { sh.x = -WRAP_X; sh.wrapped = true; }
+        if (sh.x < -WRAP_X) { sh.x = WRAP_X; sh.wrapped = true; }
+        if (sh.z > WRAP_Z) { sh.z = -WRAP_Z; sh.wrapped = true; }
+        if (sh.z < -WRAP_Z) { sh.z = WRAP_Z; sh.wrapped = true; }
         sh.mesh.position.set(sh.x, 0.7, sh.z);
       }
 
@@ -497,11 +553,15 @@ export default function CosmicAsteroidGame({
           a.mesh.rotation.x += a.rotVel.x * dt;
           a.mesh.rotation.y += a.rotVel.y * dt;
 
-          // Check shot hits
+          // Check swept shot hits (anti-tunneling, generous player shot hitbox)
           let hit = false;
+          const hitRadius = computeFairRadius(a.radius + 0.2, 'playerAttack');
           for (let j = activeShots.length - 1; j >= 0; j--) {
             const sh = activeShots[j];
-            if (Math.hypot(sh.x - a.x, sh.z - a.z) < a.radius + 0.2) {
+            const struck = sh.wrapped
+              ? Math.hypot(sh.x - a.x, sh.z - a.z) < hitRadius
+              : sweptCircleHit2D(sh.prevX, sh.prevZ, sh.x, sh.z, a.x, a.z, hitRadius);
+            if (struck) {
               shotPool.release(j);
               hit = true;
               break;
@@ -558,8 +618,15 @@ export default function CosmicAsteroidGame({
             continue;
           }
 
-          // Check ship collision
-          if (s.invuln <= 0 && Math.hypot(a.x - s.x, a.z - s.z) < a.radius + 0.55) {
+          // Check fair ship collision & near-miss asteroid graze
+          const shipDist = Math.hypot(a.x - s.x, a.z - s.z);
+          const fairShipHitR = computeFairRadius(a.radius + 0.55, 'playerHurtbox');
+          if (!a.grazed && s.invuln <= 0 && checkNearMissGraze(shipDist, fairShipHitR, 0.85)) {
+            a.grazed = true;
+            recordGraze(25, 'ROCK GRAZE +25', s.x, 1.4, s.z);
+          }
+          if (s.invuln <= 0 && shipDist < fairShipHitR) {
+            recordMistake();
             s.lives -= 1;
             setLives(s.lives);
             s.invuln = 2.2;
@@ -601,23 +668,23 @@ export default function CosmicAsteroidGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, recordGraze, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[260px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-cyan-500/20">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+      <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 max-w-[calc(100%-8.5rem)]">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-cyan-400">
             <Compass className="w-3.5 h-3.5" /> SEKTOR {sector}
           </span>
           <span aria-hidden="true">·</span>
           <span>SKOR: <strong className="text-white">{score}</strong></span>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-rose-400 font-semibold tabular-nums">
-          <Flame className="w-3.5 h-3.5" /> NYAWA: {lives}
+          <span aria-hidden="true">·</span>
+          <span className="flex items-center gap-1 text-rose-400 font-semibold">
+            <Flame className="w-3.5 h-3.5" /> NYAWA: {lives}
+          </span>
         </div>
       </div>
 

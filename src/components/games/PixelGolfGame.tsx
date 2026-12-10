@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { audioController, useGameEngine } from '../../sdk';
 import { ThreeStageController, followDirectionalShadow, type CameraPreset3D, type QualityLevel3D } from '../../utils/threeStage';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -420,7 +421,7 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
     scene.add(courseGroup);
 
     const turfMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(COURSE_W, 0.4, COURSE_D),
+      new RoundedBoxGeometry(COURSE_W, 0.4, COURSE_D, 2, 0.08),
       new THREE.MeshStandardMaterial({ map: turfTex, roughness: 0.65, metalness: 0.1 })
     );
     turfMesh.position.y = -0.2;
@@ -487,14 +488,15 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
     flagGroup.add(cupMesh, cupRim, pole, pennant);
     scene.add(flagGroup);
 
-    // Golf Ball Mesh
+    // Golf Ball Mesh (inherits Hangar PBR finish when custom skin equipped)
+    const hangar = getResolvedHangarVisuals();
     const ballMesh = new THREE.Mesh(
       new THREE.SphereGeometry(BALL_RADIUS, 24, 24),
       new THREE.MeshPhysicalMaterial({
-        color: 0xffffff,
-        roughness: 0.18,
-        metalness: 0.1,
-        clearcoat: 1.0
+        color: hangar.skinId === 'default' ? 0xffffff : hangar.primaryHex,
+        roughness: hangar.pbr.roughness,
+        metalness: hangar.skinId === 'default' ? 0.1 : hangar.pbr.metalness,
+        clearcoat: hangar.pbr.clearcoat
       })
     );
     ballMesh.castShadow = !stage.isSoftwareGl;
@@ -950,7 +952,7 @@ export default function PixelGolfGame({ onGameOver, onScoreUpdate, highScore }: 
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD */}
-      <div className="absolute top-2.5 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+      <div className="absolute top-2.5 left-3 right-28 sm:right-32 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 bg-slate-950/90 border border-white/10 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-mono tabular-nums">
           <span className="text-emerald-400 font-semibold flex items-center gap-1">
             <Flag className="w-3.5 h-3.5" />

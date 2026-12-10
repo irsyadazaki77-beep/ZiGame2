@@ -36,7 +36,7 @@ interface ShockwaveRing {
 const SLAB_HEIGHT = 0.52;
 const INITIAL_SIZE = 3.2;
 const SLIDE_BOUNDS = 4.4;
-const PERFECT_TOLERANCE = 0.15;
+const PERFECT_TOLERANCE = 0.18;
 
 const PALETTE_HEX = [
   0x06b6d4, 0x3b82f6, 0x6366f1, 0x8b5cf6, 0xa855f7, 0xd946ef,
@@ -273,13 +273,15 @@ export default function NeonStackerGame({ onGameOver, onScoreUpdate, highScore }
 
     if (isPerfect) {
       st.perfectStreak += 1;
-      st.traumaToTrigger = Math.max(st.traumaToTrigger, 0.32);
+      st.traumaToTrigger = Math.max(st.traumaToTrigger, 0.34);
+      stageRef.current?.registerStyleAction(125 + st.perfectStreak * 20, 20, `PERFECT DROP x${st.perfectStreak}`);
+      stageRef.current?.triggerHitStop(0.032);
       audioController.playPowerup();
       screenShake.trigger('medium');
 
       if (st.perfectStreak >= 3) {
-        nextW = Math.min(INITIAL_SIZE, st.activeW + 0.22);
-        nextD = Math.min(INITIAL_SIZE, st.activeD + 0.22);
+        nextW = Math.min(INITIAL_SIZE, st.activeW + 0.25);
+        nextD = Math.min(INITIAL_SIZE, st.activeD + 0.25);
         if (st.perfectStreak % 3 === 0) {
           slowMoChargesRef.current = Math.min(3, slowMoChargesRef.current + 1);
           setSlowMoCharges(slowMoChargesRef.current);
@@ -291,6 +293,7 @@ export default function NeonStackerGame({ onGameOver, onScoreUpdate, highScore }
     } else {
       st.perfectStreak = 0;
       st.traumaToTrigger = Math.max(st.traumaToTrigger, 0.18);
+      stageRef.current?.registerStyleAction(45, 8, 'STACK LOCKED');
       audioController.playScore();
       screenShake.trigger('light');
 
@@ -439,6 +442,30 @@ export default function NeonStackerGame({ onGameOver, onScoreUpdate, highScore }
     camera.position.set(7.5, 8.5, 7.5);
     stage.rimLight.color.setHex(0xec4899);
     stage.rimLight.position.set(-9, 10, -8);
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = stackStateRef.current;
+      st.activeW = INITIAL_SIZE;
+      st.activeD = INITIAL_SIZE;
+      st.prevW = INITIAL_SIZE;
+      st.prevD = INITIAL_SIZE;
+      slowMoChargesRef.current = Math.min(3, slowMoChargesRef.current + 1);
+      setSlowMoCharges(slowMoChargesRef.current);
+      addScore(250);
+      stage.triggerImpactJuice({
+        x: st.prevX,
+        y: (st.rowIdx + 0.5) * SLAB_HEIGHT,
+        z: st.prevZ,
+        colorHex: 0x22d3ee,
+        hitStopSec: 0.045,
+        trauma: 0.42,
+        fovKick: 4.5,
+        shockwaveRadius: 4.8,
+        debrisCount: 14
+      });
+      triggerBanner('TITANIUM EXPANSION! UKURAN BALOK PENUH +250');
+    });
 
     // Composite Studio Foundation Pedestal
     const pedestalGroup = new THREE.Group();
@@ -715,7 +742,7 @@ export default function NeonStackerGame({ onGameOver, onScoreUpdate, highScore }
       clearTower();
       stage.dispose();
     };
-  }, [gameStateRef]);
+  }, [addScore, gameStateRef, triggerBanner]);
 
   return (
     <div
@@ -726,7 +753,7 @@ export default function NeonStackerGame({ onGameOver, onScoreUpdate, highScore }
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD */}
-      <div className="absolute top-3 left-4 right-4 flex items-center justify-between pointer-events-none z-10">
+      <div className="absolute top-3 left-4 right-28 sm:right-32 flex items-center justify-between pointer-events-none z-10">
         <div className="flex items-center gap-3 bg-slate-950/90 border border-white/10 px-3.5 py-2 rounded-xl text-xs font-mono tabular-nums">
           <span className="text-cyan-400 font-semibold flex items-center gap-1.5">
             <Layers className="w-3.5 h-3.5" />

@@ -11,7 +11,14 @@ import {
   type CameraPreset3D,
   type QualityLevel3D,
 } from '../../utils/threeStage';
-import { recordBossRaidDamage } from '../../services/bossRaidService';
+import {
+  FAIR_HITBOX_SCALES,
+  sweptCircleHit2D,
+  computePredictiveIntercept
+} from '../../utils/gameLogic3D';
+import { buildContactShadowPlane3D } from '../../utils/proceduralModels3D';
+import { attachSkillModulesToGroup, getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
+import { getWorldBossState, recordBossRaidDamage, type WorldBossState } from '../../services/bossRaidService';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -38,6 +45,8 @@ interface BossProjectile {
   x: number;
   y: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   radius: number;
@@ -64,22 +73,25 @@ function buildPlayerInterceptor(isSoftwareGl: boolean): {
   thrusterR: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
 
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: 0x06b6d4,
-    metalness: 0.85,
-    roughness: 0.16,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    color: hangar.primaryNum,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness,
+    emissive: hangar.accentNum,
+    emissiveIntensity: Math.min(0.24, hangar.emissiveIntensity * 0.4),
   });
   const darkCarbonMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     metalness: 0.65,
     roughness: 0.4,
   });
-  const neonCyanMat = new THREE.MeshStandardMaterial({
-    color: 0x67e8f9,
-    emissive: 0x22d3ee,
+  const neonAccentMat = new THREE.MeshStandardMaterial({
+    color: hangar.accentNum,
+    emissive: hangar.accentNum,
     emissiveIntensity: 2.3,
     roughness: 0.2,
   });
@@ -120,7 +132,7 @@ function buildPlayerInterceptor(isSoftwareGl: boolean): {
 
   // Wingtip Plasma Rails
   const railGeo = new RoundedBoxGeometry(0.16, 0.14, 1.45, 2, 0.03);
-  const railL = new THREE.Mesh(railGeo, neonCyanMat);
+  const railL = new THREE.Mesh(railGeo, neonAccentMat);
   railL.position.set(-1.58, 0.52, -0.05);
   const railR = railL.clone();
   railR.position.x = 1.58;
@@ -130,8 +142,8 @@ function buildPlayerInterceptor(isSoftwareGl: boolean): {
   const thrusterGeo = new THREE.ConeGeometry(0.18, 0.75, 10);
   thrusterGeo.rotateX(Math.PI / 2);
   const thrusterMat = new THREE.MeshStandardMaterial({
-    color: 0x7dd3fc,
-    emissive: 0x38bdf8,
+    color: hangar.trailNum,
+    emissive: hangar.trailNum,
     emissiveIntensity: 2.8,
     transparent: true,
     opacity: 0.9,
@@ -142,24 +154,26 @@ function buildPlayerInterceptor(isSoftwareGl: boolean): {
   thrusterR.position.x = 0.3;
   group.add(thrusterL, thrusterR);
 
-  // Energy Shield Bubble (visible during Dash / Invulnerability)
+  // Energy Shield Bubble (visible during Dash / Aegis / Invulnerability)
   const shieldBubble = new THREE.Mesh(
     new THREE.SphereGeometry(1.75, 18, 14),
     new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: hangar.skill.id === 'aegis' ? 0xa855f7 : hangar.accentNum,
       wireframe: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
     })
   );
   shieldBubble.position.set(0, 0.56, 0);
   shieldBubble.visible = false;
   group.add(shieldBubble);
+  group.add(buildContactShadowPlane3D(2.8, 3.2, 0.52));
+  attachSkillModulesToGroup(group);
 
   return { group, shieldBubble, thrusterL, thrusterR };
 }
 
-function buildChronoTitanBoss(isSoftwareGl: boolean): {
+function buildChronoTitanBoss(isSoftwareGl: boolean, bossMeta: WorldBossState): {
   root: THREE.Group;
   coreMesh: THREE.Mesh;
   leftPylon: THREE.Group;
@@ -170,7 +184,7 @@ function buildChronoTitanBoss(isSoftwareGl: boolean): {
   const root = new THREE.Group();
 
   const armorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e1b4b,
+    color: bossMeta.armorColor,
     metalness: 0.85,
     roughness: 0.22,
     clearcoat: 0.9,
@@ -181,14 +195,14 @@ function buildChronoTitanBoss(isSoftwareGl: boolean): {
     roughness: 0.3,
   });
   const crimsonMat = new THREE.MeshStandardMaterial({
-    color: 0xfb7185,
-    emissive: 0xf43f5e,
+    color: bossMeta.accentNum,
+    emissive: bossMeta.accentNum,
     emissiveIntensity: 2.35,
     roughness: 0.15,
   });
   const coreMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    emissive: 0xf59e0b,
+    color: bossMeta.coreColor,
+    emissive: bossMeta.coreColor,
     emissiveIntensity: 3.1,
     roughness: 0.1,
   });
@@ -258,6 +272,7 @@ function buildChronoTitanBoss(isSoftwareGl: boolean): {
   }
   shieldRing.visible = false;
   root.add(shieldRing);
+  root.add(buildContactShadowPlane3D(7.8, 5.2, 0.58));
 
   return { root, coreMesh, leftPylon, rightPylon, shieldRing, shieldPlates };
 }
@@ -266,15 +281,21 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<ThreeStageController | null>(null);
 
+  const [weeklyBoss] = useState<WorldBossState>(() => getWorldBossState());
   const [cameraPreset, setCameraPreset] = useState<CameraPreset3D>('chase');
   const [quality, setQuality] = useState<QualityLevel3D>('ultra');
   const [bossHp, setBossHp] = useState(4000);
   const [bossMaxHp, setBossMaxHp] = useState(4000);
   const [bossPhase, setBossPhase] = useState<1 | 2 | 3>(1);
+  const [staggerPct, setStaggerPct] = useState(0);
+  const [staggerBroken, setStaggerBroken] = useState(false);
   const [titanLevel, setTitanLevel] = useState(1);
-  const [playerShields, setPlayerShields] = useState(4);
+  const [playerShields, setPlayerShields] = useState(() =>
+    Math.min(6, 4 + getResolvedHangarVisuals().modifiers.bonusShields)
+  );
   const [autoFire, setAutoFire] = useState(true);
   const [dashReadyPct, setDashReadyPct] = useState(100);
+  const [overdriveReady, setOverdriveReady] = useState(false);
   const [raidDamageTotal, setRaidDamageTotal] = useState(0);
   const [bannerToast, setBannerToast] = useState<string | null>(null);
 
@@ -291,6 +312,9 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     startWithCountdown,
     resumeGame,
     triggerGameOver,
+    inputBuffer,
+    director,
+    recordMistake,
   } = useGameEngine({
     gameId: 'boss-raid',
     onScoreUpdate,
@@ -339,6 +363,9 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     laserStartX: -9,
     laserTargetX: 9,
     ionBeamTimer: 0,
+    chronoBoostTimer: 0,
+    staggerGauge: 0,
+    staggerBrokenTimer: 0,
     sessionDamage: 0,
     unsyncedDamage: 0,
     shieldRotation: 0,
@@ -383,6 +410,8 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
         inputStateRef.current.dashPressed = true;
       } else if (e.key === 'f' || e.key === 'F') {
         setAutoFire((prev) => !prev);
+      } else if (e.key === 'q' || e.key === 'Q') {
+        stageRef.current?.activateOverdrive();
       }
     };
 
@@ -495,39 +524,59 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     arenaFloor.receiveShadow = !isSoftwareGl;
     scene.add(arenaFloor);
 
-    // Neon Perimeter Arena Borders
+    // Sculpted Perimeter Arena Rails & Corner Pylons
+    const hangar = getResolvedHangarVisuals();
     const borderMatCyan = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 1.8,
+      color: hangar.accentNum,
+      emissive: hangar.accentNum,
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+      metalness: 0.65,
     });
-    const borderL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.25, 28), borderMatCyan);
-    borderL.position.set(-ARENA_HALF_X - 0.8, 0.12, 2);
+    const borderRailGeo = new RoundedBoxGeometry(0.24, 0.28, 28, 2, 0.06);
+    const borderL = new THREE.Mesh(borderRailGeo, borderMatCyan);
+    borderL.position.set(-ARENA_HALF_X - 0.8, 0.14, 2);
     const borderR = borderL.clone();
     borderR.position.x = ARENA_HALF_X + 0.8;
     scene.add(borderL, borderR);
 
-    // Build Player & Chrono-Titan Omega Boss
+    const pylonMat = new THREE.MeshPhysicalMaterial({
+      color: 0x111827,
+      metalness: 0.8,
+      roughness: 0.28,
+      clearcoat: 0.7,
+    });
+    const pylonGeo = new RoundedBoxGeometry(0.85, 2.4, 0.85, 2, 0.12);
+    for (const sx of [-ARENA_HALF_X - 1.1, ARENA_HALF_X + 1.1]) {
+      for (const sz of [-10.5, 2.0, 14.2]) {
+        const pylon = new THREE.Mesh(pylonGeo, pylonMat);
+        pylon.position.set(sx, 1.2, sz);
+        scene.add(pylon);
+      }
+    }
+
+    // Build Player & Active Weekly World Boss Rig
+    const activeBossMeta = getWorldBossState();
     const { group: playerMesh, shieldBubble, thrusterL, thrusterR } = buildPlayerInterceptor(isSoftwareGl);
     playerMesh.position.set(0, 0, 8.4);
     scene.add(playerMesh);
 
-    const bossRig = buildChronoTitanBoss(isSoftwareGl);
+    const bossRig = buildChronoTitanBoss(isSoftwareGl, activeBossMeta);
     bossRig.root.position.set(0, 0, BOSS_Z);
     scene.add(bossRig.root);
 
-    // Wingtip Motion Ribbons
+    // Wingtip Motion Ribbons tinted with Hangar 3D trail loadout
     const ribbonL = new MotionRibbonPool3D(scene, {
       segments: isSoftwareGl ? 6 : 14,
       radius: 0.09,
       decayRate: 5.5,
-      color: 0x22d3ee,
+      color: hangar.trailNum,
     });
     const ribbonR = new MotionRibbonPool3D(scene, {
       segments: isSoftwareGl ? 6 : 14,
       radius: 0.09,
       decayRate: 5.5,
-      color: 0x6366f1,
+      color: hangar.trailSecondaryNum,
     });
 
     // Sweeping Boss Laser Telegraph + Active Beam
@@ -558,7 +607,7 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     // Player Overdrive Ion Beam
     const ionBeamMat = new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
-      emissive: 0x22d3ee,
+      emissive: hangar.skill.accentNum,
       emissiveIntensity: 3.5,
       transparent: true,
       opacity: 0.9,
@@ -569,10 +618,11 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     scene.add(ionBeamMesh);
 
     // Instanced Player Plasma Bolts (Zero GC)
-    const boltGeo = new THREE.BoxGeometry(0.16, 0.16, 1.05);
+    const boltGeo = new THREE.CapsuleGeometry(0.09, 0.82, 4, 8);
+    boltGeo.rotateX(Math.PI / 2);
     const boltMat = new THREE.MeshStandardMaterial({
       color: 0xecfeff,
-      emissive: 0x22d3ee,
+      emissive: hangar.accentNum,
       emissiveIntensity: 2.6,
     });
     const boltInst = new THREE.InstancedMesh(boltGeo, boltMat, MAX_PLAYER_BOLTS);
@@ -608,6 +658,8 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       x: 0,
       y: -99,
       z: 0,
+      prevX: 0,
+      prevZ: 0,
       vx: 0,
       vz: 12,
       radius: 0.5,
@@ -635,6 +687,8 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       slot.x = x;
       slot.y = 0.65;
       slot.z = z;
+      slot.prevX = x;
+      slot.prevZ = z;
       slot.vx = vx;
       slot.vz = vz;
       slot.radius = radius;
@@ -648,45 +702,104 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       toastTimer = setTimeout(() => setBannerToast(null), ms);
     };
 
-    // Overdrive Orbital Ion Strike
+    // Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis) + Stagger Bonus
     stage.setOverdriveHandler(() => {
       const s = simRef.current;
-      s.ionBeamTimer = 1.15;
-      s.shields = Math.min(5, s.shields + 1);
-      s.invulnTimer = Math.max(s.invulnTimer, 2.0);
-      setPlayerShields(s.shields);
+      const resolved = getResolvedHangarVisuals();
+      const skill = resolved.skill;
+      const mods = resolved.modifiers;
+      const isWeakMatch = skill.id === activeBossMeta.weakSkillId;
+      const weakDmgMult = isWeakMatch ? 1.35 : 1.0;
 
       // Clear active boss projectiles into sparks
       bossOrbs.forEach((orb) => {
         if (orb.active) {
-          stage.debris.spawn(orb.x, 0.7, orb.z, 4, 0xf43f5e, 6.5);
+          stage.debris.spawn(orb.x, 0.7, orb.z, 4, skill.accentNum, 6.5);
           orb.active = false;
         }
       });
 
-      const burstDmg = 720 + s.titanLevel * 140;
-      s.bossHp = Math.max(0, s.bossHp - burstDmg);
-      s.sessionDamage += burstDmg;
-      s.unsyncedDamage += burstDmg;
-      scoreRef.current += burstDmg * 2;
-      updateScoreRef.current(scoreRef.current);
+      const staggerBoost = (isWeakMatch ? 48 : 30) * mods.staggerDamageMult;
+      if (s.staggerBrokenTimer <= 0) {
+        s.staggerGauge = Math.min(100, s.staggerGauge + staggerBoost);
+      }
 
-      triggerMeshHitFlash(bossRig.root, 0.16, 0x22d3ee);
+      if (skill.id === 'aegis') {
+        const maxCap = Math.min(6, 5 + mods.bonusShields);
+        s.shields = Math.min(maxCap, s.shields + 2);
+        s.invulnTimer = Math.max(s.invulnTimer, skill.durationSec + mods.invulnBonusSec);
+        s.ionBeamTimer = 0.75;
+        setPlayerShields(s.shields);
+        const burstDmg = Math.round((520 + s.titanLevel * 110) * mods.bossDamageMult * weakDmgMult);
+        s.bossHp = Math.max(0, s.bossHp - burstDmg);
+        s.sessionDamage += burstDmg;
+        s.unsyncedDamage += burstDmg;
+        scoreRef.current += burstDmg * 2;
+        updateScoreRef.current(scoreRef.current);
+        triggerMeshHitFlash(bossRig.root, 0.14, 0xa855f7);
+        stage.spawnFloatingText(`AEGIS COUNTER -${burstDmg}`, s.bossX, 4.5, BOSS_Z, '#c084fc', { scale: 1.38 });
+        showToast(
+          isWeakMatch
+            ? `AEGIS COUNTER KELEMAHAN! (+2 SHIELD · -${burstDmg} HP)`
+            : `AEGIS SHIELD AKTIF (+2 SHIELD · ${skill.durationSec}s KEBAL)`
+        );
+      } else if (skill.id === 'chrono') {
+        s.chronoBoostTimer = skill.durationSec;
+        s.invulnTimer = Math.max(s.invulnTimer, 2.2 + mods.invulnBonusSec);
+        s.ionBeamTimer = 0.85;
+        const burstDmg = Math.round((460 + s.titanLevel * 100) * mods.bossDamageMult * weakDmgMult);
+        s.bossHp = Math.max(0, s.bossHp - burstDmg);
+        s.sessionDamage += burstDmg;
+        s.unsyncedDamage += burstDmg;
+        scoreRef.current += burstDmg * 2;
+        updateScoreRef.current(scoreRef.current);
+        triggerMeshHitFlash(bossRig.root, 0.14, 0xf59e0b);
+        stage.spawnFloatingText(`CHRONO 2x OVERDRIVE!`, s.px, 2.2, s.pz, '#fbbf24', { scale: 1.38 });
+        showToast(
+          isWeakMatch
+            ? `CHRONO WEAKNESS BREAK! SLOW-MO + 2X DAMAGE`
+            : `CHRONO OVERDRIVE! SLOW-MO + 2X DAMAGE`
+        );
+      } else {
+        s.ionBeamTimer = 1.25;
+        const maxCap = Math.min(6, 5 + mods.bonusShields);
+        s.shields = Math.min(maxCap, s.shields + 1);
+        s.invulnTimer = Math.max(s.invulnTimer, 2.2 + mods.invulnBonusSec);
+        setPlayerShields(s.shields);
+        const burstDmg = Math.round((780 + s.titanLevel * 150) * mods.bossDamageMult * weakDmgMult);
+        s.bossHp = Math.max(0, s.bossHp - burstDmg);
+        s.sessionDamage += burstDmg;
+        s.unsyncedDamage += burstDmg;
+        scoreRef.current += burstDmg * 2;
+        updateScoreRef.current(scoreRef.current);
+        triggerMeshHitFlash(bossRig.root, 0.16, 0x22d3ee);
+        stage.spawnFloatingText(`ION EMP STRIKE -${burstDmg}!`, s.bossX, 4.5, BOSS_Z, '#22d3ee', { scale: 1.4 });
+        showToast(
+          isWeakMatch ? `ION EMP KELEMAHAN BOSS! -${burstDmg} HP` : `ION EMP STRIKE! -${burstDmg} HP`
+        );
+      }
+
+      if (s.staggerGauge >= 100 && s.staggerBrokenTimer <= 0) {
+        s.staggerGauge = 0;
+        s.staggerBrokenTimer = 4.2;
+        showToast('STAGGER BREAK! PERISAI HANCUR · DAMAGE 2.2X!');
+        stage.spawnFloatingText('STAGGER BREAK 2.2x!', s.bossX, 5.2, BOSS_Z, '#fbbf24', { scale: 1.5 });
+      }
+
       stage.triggerImpactJuice({
         x: s.bossX,
         y: 2.6,
         z: BOSS_Z,
-        colorHex: 0x22d3ee,
+        colorHex: skill.accentNum,
         hitStopSec: 0.055,
         trauma: 0.65,
         chromatic: 0.85,
         fovKick: 7,
-        shockwaveRadius: 9.5,
+        shockwaveRadius: 9.5 * mods.shockwaveScaleMult,
         debrisCount: 16,
       });
-      stage.spawnFloatingText(`ION STRIKE -${burstDmg}!`, s.bossX, 4.5, BOSS_Z, '#22d3ee', { scale: 1.4 });
-      audioController.playSpatialSfx('explosion', 0, 1.18);
-      showToast(`OVERDRIVE ION STRIKE! -${burstDmg} HP`);
+      haptics.trigger('success');
+      audioController.playSpatialSfx('explosion', 0, 1.15);
     });
 
     let hudSyncAcc = 0;
@@ -705,44 +818,55 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       bossRig.rightPylon.position.y = 3.25 + Math.cos(elapsed * 2.6) * 0.28;
 
       if (gameStateRef.current === 'playing') {
+        inputBuffer.tick(delta);
+        director.tick(delta);
+        const mods = getResolvedHangarVisuals().modifiers;
         const speedMult = stage.getDifficultyMode() === 'boss-rush' ? 1.32 : stage.getDifficultyMode() === 'hardcore' ? 1.18 : 1.0;
+        const effectiveDashCd = 1.65 * mods.dashCooldownMult;
 
-        // Dash trigger
+        if (s.staggerBrokenTimer > 0) {
+          s.staggerBrokenTimer = Math.max(0, s.staggerBrokenTimer - delta);
+        }
+
+        // Buffered Dash trigger (160ms input buffer so pressing dash right before CD finishes fires immediately!)
         if (s.dashCooldown > 0) s.dashCooldown = Math.max(0, s.dashCooldown - delta);
         if (inputs.dashPressed) {
           inputs.dashPressed = false;
-          if (s.dashCooldown <= 0) {
-            const dx = (inputs.right ? 1 : 0) - (inputs.left ? 1 : 0);
-            const dz = (inputs.down ? 1 : 0) - (inputs.up ? 1 : 0);
-            const len = Math.hypot(dx, dz) || 1;
-            s.dashDirX = dx === 0 && dz === 0 ? (s.px >= 0 ? -1 : 1) : dx / len;
-            s.dashDirZ = dx === 0 && dz === 0 ? 0 : dz / len;
-            s.dashActiveTimer = 0.2;
-            s.dashCooldown = 1.65;
-            s.invulnTimer = Math.max(s.invulnTimer, 0.36);
-            audioController.playSpatialSfx('powerup', s.px / ARENA_HALF_X, 1.25);
-            stage.particles.burst(s.px, 0.55, s.pz, isSoftwareGl ? 6 : 16, 0x22d3ee, 6.5, 0.85, 5);
+          inputBuffer.buffer('dash', 0.16);
+        }
+        if (s.dashCooldown <= 0 && inputBuffer.consume('dash')) {
+          const dx = (inputs.right ? 1 : 0) - (inputs.left ? 1 : 0);
+          const dz = (inputs.down ? 1 : 0) - (inputs.up ? 1 : 0);
+          const len = Math.hypot(dx, dz) || 1;
+          s.dashDirX = dx === 0 && dz === 0 ? (s.px >= 0 ? -1 : 1) : dx / len;
+          s.dashDirZ = dx === 0 && dz === 0 ? 0 : dz / len;
+          s.dashActiveTimer = 0.2;
+          s.dashCooldown = effectiveDashCd;
+          s.invulnTimer = Math.max(s.invulnTimer, 0.38 + mods.invulnBonusSec);
+          audioController.playSpatialSfx('powerup', s.px / ARENA_HALF_X, 1.25);
+          haptics.trigger('light');
+          stage.particles.burst(s.px, 0.55, s.pz, isSoftwareGl ? 6 : 16, 0x22d3ee, 6.5, 0.85, 5);
 
-            // Reward close-call phase dodge
-            const dodgedClose = bossOrbs.some(
-              (orb) => orb.active && Math.hypot(orb.x - s.px, orb.z - s.pz) < 3.4
-            );
-            if (dodgedClose) {
-              stage.registerStyleAction(120, 16, 'PHASE DODGE!');
-              scoreRef.current += 180;
-              updateScoreRef.current(scoreRef.current);
-              stage.spawnFloatingText('PHASE DODGE +180', s.px, 1.6, s.pz, '#38bdf8', { scale: 1.15 });
-            }
+          // Reward close-call phase dodge
+          const dodgedClose = bossOrbs.some(
+            (orb) => orb.active && Math.hypot(orb.x - s.px, orb.z - s.pz) < 3.4 * mods.grazeRadiusMult
+          );
+          if (dodgedClose) {
+            director.recordSuccess(1.4);
+            stage.registerStyleAction(120, 16 + mods.grazeOverdriveBonus, 'PHASE DODGE!');
+            scoreRef.current += 180;
+            updateScoreRef.current(scoreRef.current);
+            stage.spawnFloatingText('PHASE DODGE +180', s.px, 1.6, s.pz, '#38bdf8', { scale: 1.15 });
           }
         }
 
-        // Player Movement
+        // Player Movement (scaled by Skill Tree Vector Thrusters)
         if (s.dashActiveTimer > 0) {
           s.dashActiveTimer -= delta;
-          s.vx = s.dashDirX * 29;
-          s.vz = s.dashDirZ * 24;
+          s.vx = s.dashDirX * 29 * mods.moveSpeedMult;
+          s.vz = s.dashDirZ * 24 * mods.moveSpeedMult;
         } else {
-          const moveSpeed = 13.5;
+          const moveSpeed = 13.5 * mods.moveSpeedMult;
           const tx = ((inputs.right ? 1 : 0) - (inputs.left ? 1 : 0)) * moveSpeed;
           const tz = ((inputs.down ? 1 : 0) - (inputs.up ? 1 : 0)) * moveSpeed;
           s.vx = THREE.MathUtils.damp(s.vx, tx, 14, delta);
@@ -766,14 +890,20 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
           shieldBubble.visible = false;
         }
 
-        // Player Plasma Firing
+        // Player Plasma Firing (Chrono Overdrive + Hangar Skill Tree Fire Rate & Boss Damage)
+        if (s.chronoBoostTimer > 0) s.chronoBoostTimer = Math.max(0, s.chronoBoostTimer - delta);
         s.fireCooldown -= delta;
         const shouldFire = inputs.fire || autoFireRef.current;
         if (shouldFire && s.fireCooldown <= 0) {
-          s.fireCooldown = 0.14;
-          spawnPlayerBolt(s.px - 0.55, s.pz - 1.1, 42);
-          spawnPlayerBolt(s.px + 0.55, s.pz - 1.1, 42);
-          audioController.playSpatialSfx('laser', s.px / ARENA_HALF_X, 1.08);
+          const chronoActive = s.chronoBoostTimer > 0;
+          s.fireCooldown = (chronoActive ? 0.095 : 0.14) / mods.fireRateMult;
+          const boltDmg = Math.round((chronoActive ? 74 : 42) * mods.bossDamageMult);
+          spawnPlayerBolt(s.px - 0.55, s.pz - 1.1, boltDmg);
+          spawnPlayerBolt(s.px + 0.55, s.pz - 1.1, boltDmg);
+          if (chronoActive) {
+            spawnPlayerBolt(s.px, s.pz - 1.4, Math.round(54 * mods.bossDamageMult));
+          }
+          audioController.playSpatialSfx('laser', s.px / ARENA_HALF_X, chronoActive ? 1.24 : 1.08);
         }
 
         // Overdrive Ion Beam Visual
@@ -814,7 +944,7 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
         s.bossX = Math.sin(elapsed * strafeFreq) * (4.5 + s.bossPhase * 1.4);
         bossRig.root.position.x = s.bossX;
 
-        if (s.bossPhase >= 2) {
+        if (s.bossPhase >= 2 && s.staggerBrokenTimer <= 0) {
           bossRig.shieldRing.visible = true;
           s.shieldRotation += delta * (s.bossPhase === 3 ? 2.1 : 1.35);
           bossRig.shieldRing.rotation.y = s.shieldRotation;
@@ -888,14 +1018,22 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
               s.laserTargetX = fromLeft ? 8.5 : -8.5;
               s.bossAttackTimer = 2.6;
             } else if (s.bossPatternIdx === 1) {
-              // Aimed Twin Shoulder Pylon Salvo
+              // Aimed Twin Shoulder Pylon Salvo with predictive lead intercept scaled by phase & Titan MK level
               const speedZ = 14 + s.bossPhase * 2.5;
+              const aiSkill = director.getAiSkillLevel(s.bossPhase + s.titanLevel - 1);
               for (const side of [-3.35, 3.35]) {
                 const originX = s.bossX + side;
-                const dx = s.px - originX;
-                const dz = s.pz - (BOSS_Z + 1.5);
-                const len = Math.hypot(dx, dz) || 1;
-                spawnBossOrb(originX, BOSS_Z + 1.5, (dx / len) * speedZ, (dz / len) * speedZ);
+                const lead = computePredictiveIntercept(
+                  originX,
+                  BOSS_Z + 1.5,
+                  s.px,
+                  s.pz,
+                  s.vx,
+                  s.vz,
+                  speedZ,
+                  aiSkill
+                );
+                spawnBossOrb(originX, BOSS_Z + 1.5, lead.vx, lead.vz);
               }
               s.bossAttackTimer = s.bossPhase === 3 ? 0.9 : 1.25;
             } else {
@@ -929,14 +1067,47 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
           } else if (Math.abs(b.z - (BOSS_Z + 1.2)) < 1.3 && Math.abs(b.x - s.bossX) < 3.9) {
             b.active = false;
             const hitCore = Math.abs(b.x - s.bossX) < 1.35;
-            const shielded = s.bossPhase >= 2 && !hitCore && Math.sin(s.shieldRotation * 3) > 0.25;
-            const dealt = shielded ? Math.round(b.damage * 0.45) : hitCore ? Math.round(b.damage * 1.75) : b.damage;
+            const shielded =
+              s.staggerBrokenTimer <= 0 &&
+              s.bossPhase >= 2 &&
+              !hitCore &&
+              Math.sin(s.shieldRotation * 3) > 0.25;
+            let dealt = shielded ? Math.round(b.damage * 0.45) : hitCore ? Math.round(b.damage * 1.75) : b.damage;
+            if (s.staggerBrokenTimer > 0) {
+              dealt = Math.round(dealt * 2.2);
+            }
 
             s.bossHp = Math.max(0, s.bossHp - dealt);
             s.sessionDamage += dealt;
             s.unsyncedDamage += dealt;
             scoreRef.current += hitCore ? dealt * 2 : dealt;
             updateScoreRef.current(scoreRef.current);
+
+            // Stagger / Armor Break Gauge accumulation
+            if (s.staggerBrokenTimer <= 0) {
+              const staggerGain = (hitCore ? 5.2 : 1.6) * mods.staggerDamageMult;
+              s.staggerGauge = Math.min(100, s.staggerGauge + staggerGain);
+              if (s.staggerGauge >= 100) {
+                s.staggerGauge = 0;
+                s.staggerBrokenTimer = 4.2;
+                scoreRef.current += 500;
+                updateScoreRef.current(scoreRef.current);
+                haptics.trigger('success');
+                stage.triggerImpactJuice({
+                  x: s.bossX,
+                  y: 2.8,
+                  z: BOSS_Z,
+                  colorHex: 0xfacc15,
+                  hitStopSec: 0.055,
+                  trauma: 0.58,
+                  chromatic: 0.72,
+                  shockwaveRadius: 9,
+                  debrisCount: 16,
+                });
+                stage.spawnFloatingText('STAGGER BREAK 2.2x!', s.bossX, 5.2, BOSS_Z, '#facc15', { scale: 1.45 });
+                showToast('STAGGER BREAK! PERISAI HANCUR · DAMAGE 2.2X!');
+              }
+            }
 
             if (hitCore) {
               stage.registerStyleAction(35, 6, 'REACTOR CRIT');
@@ -998,6 +1169,8 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
             continue;
           }
 
+          orb.prevX = orb.x;
+          orb.prevZ = orb.z;
           orb.x += orb.vx * delta;
           orb.z += orb.vz * delta;
 
@@ -1005,14 +1178,17 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
             orb.active = false;
           } else {
             const dist = Math.hypot(orb.x - s.px, orb.z - s.pz);
-            if (!orb.nearDodged && dist < 2.2 && dist > 1.1) {
+            const fairHitR = (0.9 + orb.radius * 0.5) * FAIR_HITBOX_SCALES.playerHurtbox;
+            if (!orb.nearDodged && dist < fairHitR + 1.15 * mods.grazeRadiusMult && dist > fairHitR) {
               orb.nearDodged = true;
-              stage.registerStyleAction(55, 8, 'GRAZE');
+              director.recordSuccess(0.7);
+              stage.registerStyleAction(55, 8 + mods.grazeOverdriveBonus, 'GRAZE');
             }
-            if (s.invulnTimer <= 0 && dist < 0.92 + orb.radius * 0.5) {
+            if (s.invulnTimer <= 0 && sweptCircleHit2D(orb.prevX, orb.prevZ, orb.x, orb.z, s.px, s.pz, fairHitR)) {
               orb.active = false;
+              recordMistake();
               s.shields -= 1;
-              s.invulnTimer = 1.45;
+              s.invulnTimer = 1.5 + mods.invulnBonusSec;
               setPlayerShields(s.shields);
               audioController.playSpatialSfx('explosion', s.px / ARENA_HALF_X, 0.9);
               screenShake.trigger('heavy');
@@ -1054,8 +1230,8 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
         ribbonAcc += delta;
         if (ribbonAcc >= 0.025) {
           ribbonAcc = 0;
-          ribbonL.setColor(s.dashActiveTimer > 0 ? 0xfacc15 : 0x22d3ee);
-          ribbonR.setColor(s.dashActiveTimer > 0 ? 0xfacc15 : 0x6366f1);
+          ribbonL.setColor(s.dashActiveTimer > 0 ? 0xfacc15 : hangar.trailNum);
+          ribbonR.setColor(s.dashActiveTimer > 0 ? 0xfacc15 : hangar.trailSecondaryNum);
           ribbonL.pushPoint(s.px - 1.55, 0.52, s.pz + 0.65);
           ribbonR.pushPoint(s.px + 1.55, 0.52, s.pz + 0.65);
         }
@@ -1068,7 +1244,10 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
           hudSyncAcc = 0;
           setBossHp(s.bossHp);
           setRaidDamageTotal(s.sessionDamage);
-          setDashReadyPct(Math.round((1 - s.dashCooldown / 1.65) * 100));
+          setDashReadyPct(Math.round((1 - s.dashCooldown / Math.max(0.4, effectiveDashCd)) * 100));
+          setStaggerPct(Math.round(s.staggerGauge));
+          setStaggerBroken(s.staggerBrokenTimer > 0);
+          setOverdriveReady(stage.getStyleSnapshot().overdriveReady);
           if (s.unsyncedDamage >= 1200) {
             flushRaidDamage(false);
           }
@@ -1090,6 +1269,9 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       _camDampedPos.copy(camera.position).lerp(_camTargetPos, Math.min(1, 10 * delta));
       stage.cameraRig.applyTraumaToCamera(camera, _camDampedPos, delta, 0.45);
       camera.lookAt(_camLookAt);
+      if (camMode === 'chase') {
+        camera.rotateZ(s.bank * 0.22);
+      }
     });
 
     return () => {
@@ -1099,9 +1281,10 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       wetMaps.dispose();
       stage.dispose();
     };
-  }, [flushRaidDamage, scoreRef]);
+  }, [director, flushRaidDamage, inputBuffer, recordMistake, scoreRef]);
 
   const handleStartGame = useCallback(() => {
+    const startShields = Math.min(6, 4 + getResolvedHangarVisuals().modifiers.bonusShields);
     updateScore(0);
     simRef.current = {
       px: 0,
@@ -1109,7 +1292,7 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       vx: 0,
       vz: 0,
       bank: 0,
-      shields: 4,
+      shields: startShields,
       invulnTimer: 1.0,
       dashCooldown: 0,
       dashActiveTimer: 0,
@@ -1129,6 +1312,9 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
       laserStartX: -8.5,
       laserTargetX: 8.5,
       ionBeamTimer: 0,
+      chronoBoostTimer: 0,
+      staggerGauge: 0,
+      staggerBrokenTimer: 0,
       sessionDamage: 0,
       unsyncedDamage: 0,
       shieldRotation: 0,
@@ -1137,8 +1323,11 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     setBossMaxHp(4000);
     setBossHp(4000);
     setBossPhase(1);
-    setPlayerShields(4);
+    setStaggerPct(0);
+    setStaggerBroken(false);
+    setPlayerShields(startShields);
     setDashReadyPct(100);
+    setOverdriveReady(false);
     setRaidDamageTotal(0);
     setBannerToast(null);
     stageRef.current?.resetStyleRank();
@@ -1153,7 +1342,7 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
     <div className="relative w-full h-full min-h-[300px] sm:min-h-[420px] lg:min-h-[520px] flex flex-col items-center justify-center bg-[#050811] overflow-hidden select-none font-sans touch-none">
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full cursor-crosshair" />
 
-      {/* TOP HUD: SCORE, WORLD BOSS HP BAR & BEST */}
+      {/* TOP HUD: SCORE, WORLD BOSS HP & STAGGER BAR & BEST */}
       <div className="absolute top-2.5 inset-x-3 z-10 flex flex-col gap-2 pointer-events-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="bg-slate-950/92 px-3 py-1.5 rounded-xl border border-cyan-500/35 flex items-center gap-2 shadow-lg tabular-nums">
@@ -1163,12 +1352,12 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
             </span>
           </div>
 
-          {/* Chrono-Titan Boss Bar */}
-          <div className="flex-1 min-w-[210px] max-w-md bg-slate-950/92 px-3 py-1.5 rounded-xl border border-rose-500/35 shadow-lg">
-            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold mb-1 tabular-nums">
+          {/* Rotating Weekly World Boss & Stagger Gauge Bar */}
+          <div className="flex-1 min-w-[220px] max-w-md bg-slate-950/92 px-3 py-1.5 rounded-xl border border-rose-500/35 shadow-lg space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold tabular-nums">
               <span className="text-rose-300 flex items-center gap-1 truncate">
-                <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                CHRONO-TITAN MK.{titanLevel} · FASE {bossPhase}
+                <Flame className="w-3.5 h-3.5 shrink-0" style={{ color: weeklyBoss.accentHex }} />
+                {weeklyBoss.bossName.toUpperCase()} MK.{titanLevel} · F{bossPhase}
               </span>
               <span className="font-mono text-white shrink-0">
                 {bossHp.toLocaleString()} / {bossMaxHp.toLocaleString()}
@@ -1179,6 +1368,17 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
                 className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-cyan-400 transition-all duration-100"
                 style={{ width: `${bossHpPct}%` }}
               />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[9px] font-mono tabular-nums">
+              <span className={staggerBroken ? 'text-amber-300 font-black' : 'text-slate-400'}>
+                {staggerBroken ? 'STAGGER BREAK (2.2x DMG!)' : `STAGGER ${staggerPct}% · ${weeklyBoss.modifierName}`}
+              </span>
+              <div className="w-24 h-1 rounded-full bg-slate-800 overflow-hidden shrink-0">
+                <div
+                  className={`h-full transition-all duration-100 ${staggerBroken ? 'bg-amber-300' : 'bg-amber-500'}`}
+                  style={{ width: `${staggerBroken ? 100 : staggerPct}%` }}
+                />
+              </div>
             </div>
           </div>
 
@@ -1254,6 +1454,18 @@ export function TitanBossRaidGame({ onScoreUpdate, onGameOver, highScore }: Game
           </div>
 
           <div className="flex items-center gap-2">
+            {overdriveReady && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  stageRef.current?.activateOverdrive();
+                }}
+                className="min-h-[44px] px-3 rounded-xl bg-amber-400 text-slate-950 font-black text-xs uppercase active:bg-amber-300 touch-none"
+              >
+                Skill [Q]
+              </button>
+            )}
             <button
               type="button"
               onPointerDown={(e) => {

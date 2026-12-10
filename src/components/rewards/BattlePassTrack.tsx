@@ -56,6 +56,7 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
     isCyberPassPremiumUnlocked(profile)
   );
   const [pageRange, setPageRange] = useState<number>(0);
+  const [tierFilter, setTierFilter] = useState<'all' | 'claimable' | 'milestones'>('all');
   const [isBusy, setIsBusy] = useState<boolean>(false);
 
   const claimedIds = useMemo(
@@ -65,10 +66,23 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
   const isPremium = Boolean(localPremium || profile.battlePassPremium);
 
   const progress = useMemo(() => computeBattlePassProgress(profile.xp || 0), [profile.xp]);
-  const visibleTiers = useMemo(
-    () => BATTLE_PASS_TIERS.slice(pageRange * 10, (pageRange + 1) * 10),
-    [pageRange]
-  );
+  const visibleTiers = useMemo(() => {
+    if (tierFilter === 'claimable') {
+      return BATTLE_PASS_TIERS.filter((item) => {
+        if (progress.currentTier < item.tier) return false;
+        const canFree = !claimedIds.includes(item.freeReward.id);
+        const canCyber = isPremium && !claimedIds.includes(item.cyberReward.id);
+        return canFree || canCyber;
+      });
+    }
+    if (tierFilter === 'milestones') {
+      return BATTLE_PASS_TIERS.filter(
+        (item) =>
+          item.freeReward.type !== 'coins' || item.cyberReward.type !== 'coins'
+      );
+    }
+    return BATTLE_PASS_TIERS.slice(pageRange * 10, (pageRange + 1) * 10);
+  }, [pageRange, tierFilter, progress.currentTier, claimedIds, isPremium]);
 
   const bonusRewards = useMemo(
     () => getPrestigeBonusRewards(Math.max(5, progress.prestigeBonusTiers + 1)),
@@ -268,32 +282,62 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
         </div>
       </div>
 
-      {/* Tier Range Segmented Filter */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {[0, 1, 2, 3, 4].map((idx) => {
-          const start = idx * 10 + 1;
-          const end = (idx + 1) * 10;
-          const active = pageRange === idx;
-          return (
+      {/* Tier Range & Smart Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {[0, 1, 2, 3, 4].map((idx) => {
+            const start = idx * 10 + 1;
+            const end = (idx + 1) * 10;
+            const active = tierFilter === 'all' && pageRange === idx;
+            return (
+              <button
+                key={idx}
+                onClick={() => {
+                  audioController.playClick();
+                  setTierFilter('all');
+                  setPageRange(idx);
+                }}
+                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0 border tabular-nums ${
+                  active
+                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
+                    : 'bg-surface-card text-text-secondary hover:text-text-primary border-border-subtle'
+                }`}
+              >
+                Tier {start}–{end}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {[
+            { id: 'claimable' as const, label: `Siap Diklaim (${claimableRewards.length})` },
+            { id: 'milestones' as const, label: 'Kosmetik & Banner' },
+          ].map((flt) => (
             <button
-              key={idx}
+              key={flt.id}
               onClick={() => {
                 audioController.playClick();
-                setPageRange(idx);
+                setTierFilter((prev) => (prev === flt.id ? 'all' : flt.id));
               }}
-              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0 border tabular-nums ${
-                active
-                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap border tabular-nums ${
+                tierFilter === flt.id
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-400/50'
                   : 'bg-surface-card text-text-secondary hover:text-text-primary border-border-subtle'
               }`}
             >
-              Tier {start}–{end}
+              {flt.label}
             </button>
-          );
-        })}
+          ))}
+        </div>
       </div>
 
       {/* Core 50 Tiers Grid */}
+      {visibleTiers.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-surface-card border border-border-subtle text-center text-xs font-mono text-text-secondary">
+          Semua hadiah yang sudah terbuka pada filter ini telah diklaim. Mainkan arena 3D untuk naik ke Tier berikutnya!
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {visibleTiers.map((item) => {
           const isUnlocked = progress.currentTier >= item.tier;
@@ -386,6 +430,7 @@ export const BattlePassTrack: React.FC<BattlePassTrackProps> = ({ profile, onUpd
           );
         })}
       </div>
+      )}
 
       {/* Prestige Bonus Loop Section (Tier 51+) */}
       <div className="p-5 rounded-3xl bg-surface-card border border-border-subtle space-y-4">

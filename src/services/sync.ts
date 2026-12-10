@@ -5,6 +5,7 @@ import { withRetry, classifyError } from '../utils/resilience';
 import { logger } from '../utils/logger';
 import { ECONOMY_BALANCE_CONFIG } from '../config/balanceConfig';
 import { DEFAULT_BANNER_ID, DEFAULT_RARE_BADGES, MAX_PRESTIGE_LEVEL } from '../config/prestigeConfig';
+import { DEFAULT_VFX_IDS, DEFAULT_VFX_COLOR } from '../config/shopCatalog';
 
 export interface CloudSavePayload {
   schemaVersion: number;
@@ -80,6 +81,9 @@ export function computeSyncStateDigest(
       battlePassPremium: Boolean(profile.battlePassPremium),
       claimedBattlePassIds: profile.claimedBattlePassIds || [],
       bossRaidDamage: profile.bossRaidDamage || 0,
+      unlockedVfx: profile.unlockedVfx || DEFAULT_VFX_IDS,
+      equippedVfxColor: typeof profile.equippedVfxColor === 'number' ? profile.equippedVfxColor : DEFAULT_VFX_COLOR,
+      loadout3D: profile.loadout3D || null,
       isPublicProfile: profile.isPublicProfile ?? true,
       settings: profile.settings || {}
     },
@@ -251,6 +255,17 @@ export function mergeUserData(
     ? Math.max(0, Math.floor(cloudProfile.bossRaidDamage))
     : 0;
 
+  const authoritativeVfx = hasCloudProfile && Array.isArray(cloudProfile.unlockedVfx)
+    ? Array.from(new Set([
+        ...DEFAULT_VFX_IDS,
+        ...cloudProfile.unlockedVfx.filter((v): v is string => typeof v === 'string').map((v) => v.slice(0, 64))
+      ])).slice(0, 32)
+    : [...DEFAULT_VFX_IDS];
+
+  const safeEquippedVfxColor = hasCloudProfile && typeof cloudProfile.equippedVfxColor === 'number' && Number.isFinite(cloudProfile.equippedVfxColor)
+    ? Math.max(0, Math.min(0xffffff, Math.floor(cloudProfile.equippedVfxColor)))
+    : DEFAULT_VFX_COLOR;
+
   const mergedProfile: PlayerProfile = {
     uid: hasCloudProfile ? cloudProfile.uid : undefined,
     username: hasCloudProfile ? cloudProfile.username : undefined,
@@ -285,6 +300,9 @@ export function mergeUserData(
     battlePassPremium: hasCloudProfile ? Boolean(cloudProfile.battlePassPremium) : false,
     claimedBattlePassIds: safeClaimedBattlePassIds,
     bossRaidDamage: safeBossRaidDamage,
+    unlockedVfx: authoritativeVfx,
+    equippedVfxColor: safeEquippedVfxColor,
+    loadout3D: hasCloudProfile && cloudProfile.loadout3D ? cloudProfile.loadout3D : local.profile.loadout3D,
   };
 
   // Strip any administrative or privilege-escalating fields
@@ -439,6 +457,17 @@ export const syncDataToCloud = async (
         ? Array.from(new Set(profile.claimedBattlePassIds.filter((id): id is string => typeof id === 'string').map((id) => id.slice(0, 64)))).slice(0, 150)
         : [];
 
+      const safeUnlockedVfx = Array.from(new Set([
+        ...DEFAULT_VFX_IDS,
+        ...(Array.isArray(profile.unlockedVfx)
+          ? profile.unlockedVfx.filter((v): v is string => typeof v === 'string').map((v) => v.slice(0, 64))
+          : [])
+      ])).slice(0, 32);
+
+      const safeEquippedVfxColor = typeof profile.equippedVfxColor === 'number' && Number.isFinite(profile.equippedVfxColor)
+        ? Math.max(0, Math.min(0xffffff, Math.floor(profile.equippedVfxColor)))
+        : DEFAULT_VFX_COLOR;
+
       const sanitizedProfile: PlayerProfile = {
         ...profile,
         name: (profile.name || 'PLAYER').slice(0, 64),
@@ -458,6 +487,8 @@ export const syncDataToCloud = async (
         battlePassPremium: Boolean(profile.battlePassPremium),
         claimedBattlePassIds: safeClaimedBattlePassIds,
         bossRaidDamage: Math.max(0, Math.floor(Number(profile.bossRaidDamage) || 0)),
+        unlockedVfx: safeUnlockedVfx,
+        equippedVfxColor: safeEquippedVfxColor,
       };
 
       delete (sanitizedProfile as any).isAdmin;

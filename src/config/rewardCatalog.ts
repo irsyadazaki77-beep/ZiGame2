@@ -69,6 +69,12 @@ export const AUTHORITATIVE_QUEST_TIER_REWARDS: Record<number, { rewardCoins: num
 };
 
 export const AUTHORITATIVE_SEASONAL_CHALLENGES: Record<string, { rewardCoins: number; rewardXp: number; title: string }> = {
+  'special_season_3_neon_ascension': { rewardCoins: 500, rewardXp: 1000, title: 'Neon Ascension Vanguard' },
+  'season_3_challenge_1': { rewardCoins: 250, rewardXp: 400, title: 'Season 3 Challenge 1' },
+  'season_3_challenge_2': { rewardCoins: 250, rewardXp: 400, title: 'Season 3 Challenge 2' },
+  'season_3_challenge_3': { rewardCoins: 250, rewardXp: 400, title: 'Season 3 Challenge 3' },
+  'season_3_challenge_4': { rewardCoins: 250, rewardXp: 400, title: 'Season 3 Challenge 4' },
+  // Legacy Season 1 compatibility IDs
   'special_season_1': { rewardCoins: 500, rewardXp: 1000, title: 'Cyber Genesis Vanguard' },
   'season_1_challenge_1': { rewardCoins: 250, rewardXp: 400, title: 'Season 1 Challenge 1' },
   'season_1_challenge_2': { rewardCoins: 250, rewardXp: 400, title: 'Season 1 Challenge 2' },

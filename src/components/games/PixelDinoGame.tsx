@@ -11,6 +11,12 @@ import {
   CameraPreset3D,
   QualityLevel3D
 } from '../../utils/threeStage';
+import {
+  buildContactShadowPlane3D,
+  createRoundedBoxGeometry
+} from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
+import { SpringDamper1D } from '../../utils/gameLogic3D';
 import { Zap, Sun, ArrowDown } from 'lucide-react';
 
 interface DinoObstacle3D {
@@ -28,11 +34,13 @@ function buildVoxelDino3D(): {
   headGroup: THREE.Group;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
   const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x22c55e,
-    metalness: 0.35,
-    roughness: 0.32,
-    clearcoat: 0.65
+    color: hangar.skinId === 'default' ? 0x22c55e : hangar.primaryHex,
+    metalness: hangar.pbr.metalness,
+    roughness: hangar.pbr.roughness,
+    clearcoat: hangar.pbr.clearcoat,
+    clearcoatRoughness: hangar.pbr.clearcoatRoughness
   });
   const bellyMat = new THREE.MeshStandardMaterial({
     color: 0x86efac,
@@ -44,7 +52,7 @@ function buildVoxelDino3D(): {
     emissiveIntensity: 0.9
   });
 
-  const legGeo = new THREE.BoxGeometry(0.24, 0.45, 0.24);
+  const legGeo = createRoundedBoxGeometry(0.24, 0.45, 0.24, 3, 0.06);
   const legL = new THREE.Mesh(legGeo, bodyMat);
   legL.position.set(0, 0.22, 0.18);
   legL.castShadow = true;
@@ -52,28 +60,29 @@ function buildVoxelDino3D(): {
   legR.position.z = -0.18;
   group.add(legL, legR);
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.52), bodyMat);
+  const torso = new THREE.Mesh(createRoundedBoxGeometry(0.75, 0.65, 0.52, 3, 0.12), bodyMat);
   torso.position.set(0, 0.68, 0);
   torso.castShadow = true;
   group.add(torso);
 
-  const belly = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.52, 0.54), bellyMat);
+  const belly = new THREE.Mesh(createRoundedBoxGeometry(0.45, 0.52, 0.54, 3, 0.1), bellyMat);
   belly.position.set(0.18, 0.66, 0);
   group.add(belly);
 
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.28, 0.32), bodyMat);
+  const tail = new THREE.Mesh(createRoundedBoxGeometry(0.65, 0.28, 0.32, 3, 0.08), bodyMat);
   tail.position.set(-0.58, 0.68, 0);
   tail.rotation.z = 0.22;
   group.add(tail);
 
   const headGroup = new THREE.Group();
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.48), bodyMat);
+  const skull = new THREE.Mesh(createRoundedBoxGeometry(0.62, 0.48, 0.48, 3, 0.1), bodyMat);
   skull.position.set(0.32, 1.18, 0);
   skull.castShadow = true;
-  const eye = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.52), eyeMat);
+  const eye = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.12, 0.52, 2, 0.03), eyeMat);
   eye.position.set(0.38, 1.26, 0);
   headGroup.add(skull, eye);
   group.add(headGroup);
+  group.add(buildContactShadowPlane3D(0.62, 0.44));
 
   return { group, legL, legR, headGroup };
 }
@@ -81,31 +90,35 @@ function buildVoxelDino3D(): {
 function buildDinoHazard3D(type: 'cactus' | 'ptero'): THREE.Group {
   const g = new THREE.Group();
   if (type === 'cactus') {
-    const cactusMat = new THREE.MeshStandardMaterial({
+    const cactusMat = new THREE.MeshPhysicalMaterial({
       color: 0x10b981,
-      roughness: 0.45,
-      metalness: 0.25
+      roughness: 0.42,
+      metalness: 0.28,
+      clearcoat: 0.55
     });
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.35, 8), cactusMat);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.35, 12), cactusMat);
     trunk.position.y = 0.68;
     trunk.castShadow = true;
-    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.55, 8), cactusMat);
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.55, 10), cactusMat);
     armL.position.set(-0.28, 0.85, 0);
     armL.rotation.z = 0.6;
     const armR = armL.clone();
     armR.position.set(0.28, 0.72, 0);
     armR.rotation.z = -0.6;
-    g.add(trunk, armL, armR);
+    g.add(trunk, armL, armR, buildContactShadowPlane3D(0.55, 0.36));
   } else {
-    const pteroMat = new THREE.MeshStandardMaterial({
+    const pteroMat = new THREE.MeshPhysicalMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
-      emissiveIntensity: 0.4,
-      roughness: 0.3
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.5,
+      clearcoat: 0.7
     });
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.95, 6), pteroMat);
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.95, 10), pteroMat);
     body.rotation.z = Math.PI / 2;
-    const wings = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 1.45), pteroMat);
+    const wings = new THREE.Mesh(createRoundedBoxGeometry(0.45, 0.08, 1.45, 3, 0.03), pteroMat);
+    wings.name = 'pteroWings';
     g.add(body, wings);
   }
   return g;
@@ -126,7 +139,12 @@ export default function PixelDinoGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    bufferAction,
+    consumeBuffered,
+    coyoteTimer,
+    director,
+    recordGraze
   } = useGameEngine({
     gameId: 'pixel-dino',
     onGameOver,
@@ -181,12 +199,14 @@ export default function PixelDinoGame({
   const jump = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const d = dinoStateRef.current;
-    if (!d.jumping) {
+    if (!d.jumping || coyoteTimer.consume('dino_ground')) {
       d.jumping = true;
-      d.vy = 12.2;
+      d.vy = 12.6;
       audioController.playJump();
+    } else {
+      bufferAction('dino_jump', 150);
     }
-  }, []);
+  }, [bufferAction, coyoteTimer]);
 
   useEffect(() => {
     const unsub = inputManager.subscribe({
@@ -279,17 +299,41 @@ export default function PixelDinoGame({
       pteroPool.releaseAll();
     };
 
+    const squashSpring = new SpringDamper1D(1.0, 270, 17);
+
+    // Overdrive Ultimate: Roar Shockwave shatters all active obstacles
+    stage.setOverdriveHandler(() => {
+      let cleared = 0;
+      for (let i = hazardsRef.current.length - 1; i >= 0; i--) {
+        const h = hazardsRef.current[i];
+        stage.debris.spawn(h.x, h.y + 0.6, 0, 8, h.type === 'cactus' ? 0x10b981 : 0xf59e0b, 8.5);
+        if (h.type === 'cactus') cactusPool.releaseItem(h);
+        else pteroPool.releaseItem(h);
+        hazardsRef.current.splice(i, 1);
+        cleared++;
+      }
+      const bonus = 100 + cleared * 35;
+      addScore(bonus);
+      stage.spawnFloatingText(`APEX ROAR +${bonus}!`, -4.2, 2.2, 0, '#fde047', { scale: 1.35 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       if (gameStateRef.current !== 'playing') return;
 
       const d = dinoStateRef.current;
-      d.speed = Math.min(26, d.speed + dt * 0.35);
-      d.distAcc += d.speed * dt;
+      director.step(dt);
+      coyoteTimer.step(dt);
+      const pace = director.getPaceMultiplier(1.0);
+      d.speed = Math.min(27, d.speed + dt * 0.34);
+      const effSpeed = d.speed * Math.min(1.18, Math.max(0.9, pace));
+      stage.setCameraSpeedBoost(Math.max(0, (effSpeed - 13) / 16));
+
+      d.distAcc += effSpeed * dt;
       if (d.distAcc >= 2.2) {
         const pts = Math.floor(d.distAcc / 2.2);
         d.distAcc -= pts * 2.2;
         addScore(pts);
-        const multStr = `${(d.speed / 13).toFixed(1)}x`;
+        const multStr = `${(effSpeed / 13).toFixed(1)}x`;
         if (multStr !== lastMultRef.current) {
           lastMultRef.current = multStr;
           setSpeedMultiplier(multStr);
@@ -298,27 +342,40 @@ export default function PixelDinoGame({
 
       d.ducking = duckActiveRef.current || touchDuckHoldRef.current;
 
-      if (d.jumping) {
+      if (!d.jumping) {
+        coyoteTimer.refresh('dino_ground', 0.11);
+      } else {
         d.y += d.vy * dt;
-        d.vy -= (d.ducking ? 48 : 28) * dt;
+        d.vy -= (d.ducking ? 50 : 28.5) * dt;
         if (d.y <= 0) {
           d.y = 0;
           d.vy = 0;
           d.jumping = false;
+          squashSpring.impulse(-3.4);
+          if (consumeBuffered('dino_jump')) {
+            d.jumping = true;
+            d.vy = 12.6;
+            squashSpring.impulse(2.8);
+            audioController.playJump();
+          }
         }
       }
 
+      const springY = THREE.MathUtils.clamp(squashSpring.step(dt), 0.72, 1.28);
+      const baseScaleY = d.ducking && !d.jumping ? 0.58 : 1.0;
+      const invXZ = 1 / Math.sqrt(springY);
       dino.group.position.set(-4.2, d.y, 0);
-      dino.group.scale.y = d.ducking && !d.jumping ? 0.58 : 1.0;
+      dino.group.scale.set(invXZ, baseScaleY * springY, invXZ);
 
-      const stride = Math.sin(elapsed * d.speed * 1.4) * 0.5;
+      const stride = Math.sin(elapsed * effSpeed * 1.4) * 0.5;
       dino.legL.rotation.z = d.jumping ? 0.3 : stride;
       dino.legR.rotation.z = d.jumping ? -0.3 : -stride;
 
       d.spawnTimer -= dt;
       if (d.spawnTimer <= 0) {
-        d.spawnTimer = Math.max(0.45, 1.25 - (d.speed - 13) * 0.04) + Math.random() * 0.35;
-        const type: 'cactus' | 'ptero' = d.speed > 15 && Math.random() < 0.32 ? 'ptero' : 'cactus';
+        const baseGap = Math.max(0.46, 1.26 - (effSpeed - 13) * 0.038) + Math.random() * 0.35;
+        d.spawnTimer = baseGap * director.getSpawnIntervalScale(1.0);
+        const type: 'cactus' | 'ptero' = effSpeed > 15 && Math.random() < 0.34 ? 'ptero' : 'cactus';
         const hazard = type === 'cactus' ? cactusPool.acquire() : pteroPool.acquire();
         const hy = type === 'ptero' ? 1.42 : 0;
         hazard.x = 16;
@@ -331,23 +388,40 @@ export default function PixelDinoGame({
 
       for (let i = hazardsRef.current.length - 1; i >= 0; i--) {
         const h = hazardsRef.current[i];
-        h.x -= d.speed * dt;
+        h.x -= effSpeed * dt;
         h.mesh.position.x = h.x;
 
-        if (Math.abs(h.x - -4.2) < 0.72) {
-          const hitCactus = h.type === 'cactus' && d.y < 1.05;
-          const hitPtero = h.type === 'ptero' && !d.ducking && d.y < 1.6;
+        if (h.type === 'ptero') {
+          const wings = h.mesh.getObjectByName('pteroWings');
+          if (wings) {
+            wings.rotation.x = Math.sin(elapsed * 16) * 0.35;
+          }
+        }
+
+        // Forgiving fair arcade hurtbox (0.60x horizontal)
+        if (Math.abs(h.x - -4.2) < 0.6) {
+          const hitCactus = h.type === 'cactus' && d.y < 0.94;
+          const hitPtero = h.type === 'ptero' && !d.ducking && d.y < 1.5;
           if (hitCactus || hitPtero) {
             if (h.type === 'cactus') cactusPool.releaseItem(h);
             else pteroPool.releaseItem(h);
             hazardsRef.current.splice(i, 1);
-            stage.particles.burst(-4.2, d.y + 0.8, 0, 34, 0xef4444, 10);
+            stage.triggerFinisherSlowMo(-4.2, d.y + 0.8, 0, 0xef4444);
             stage.spawnFloatingText('CRASH!', -4.2, d.y + 1.5, 0, '#ef4444', { scale: 1.35 });
-            stage.triggerTrauma(0.75);
             audioController.playExplosion();
             audioController.playGameOver();
             triggerGameOver(scoreRef.current);
             return;
+          } else if (h.active) {
+            // Tight near-miss graze when clearing obstacle cleanly
+            h.active = false;
+            const tightClear =
+              (h.type === 'cactus' && d.y < 1.55) || (h.type === 'ptero' && d.ducking);
+            if (tightClear) {
+              recordGraze(-4.2, d.y + 1.5, 0, 15);
+            } else {
+              addScore(5, { x: -4.2, y: d.y + 1.4, z: 0, text: 'DODGED!', color: '#38bdf8', scale: 0.9 });
+            }
           }
         }
 
@@ -355,7 +429,6 @@ export default function PixelDinoGame({
           if (h.type === 'cactus') cactusPool.releaseItem(h);
           else pteroPool.releaseItem(h);
           hazardsRef.current.splice(i, 1);
-          stage.spawnFloatingText('DODGED!', -4.2, d.y + 1.4, 0, '#38bdf8', { scale: 0.9 });
         }
       }
     });
@@ -367,7 +440,7 @@ export default function PixelDinoGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, consumeBuffered, coyoteTimer, director, recordGraze, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-amber-500/20 touch-none select-none">
@@ -393,7 +466,7 @@ export default function PixelDinoGame({
         }}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 pr-28 sm:p-3.5 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-amber-400">
             <Sun className="w-3.5 h-3.5" /> KECEPATAN {speedMultiplier}

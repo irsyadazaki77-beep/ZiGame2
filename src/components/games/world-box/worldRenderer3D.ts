@@ -187,7 +187,7 @@ export class WorldBoxRenderer3D {
 
   constructor(scene: THREE.Scene) {
     // 1. Ornate Tabletop Diorama Base Pedestal + Bronze Rim
-    const pedGeo = new THREE.BoxGeometry(1, 1.5, 1);
+    const pedGeo = new RoundedBoxGeometry(1, 1.5, 1, 2, 0.04);
     const pedMat = new THREE.MeshStandardMaterial({
       color: 0x090f1c,
       roughness: 0.78,
@@ -200,11 +200,12 @@ export class WorldBoxRenderer3D {
     this.geometries.push(pedGeo);
     this.materials.push(pedMat);
 
-    const trimGeo = new THREE.BoxGeometry(1, 0.36, 1);
-    const trimMat = new THREE.MeshStandardMaterial({
+    const trimGeo = new RoundedBoxGeometry(1, 0.36, 1, 2, 0.03);
+    const trimMat = new THREE.MeshPhysicalMaterial({
       color: 0x78350f,
-      roughness: 0.42,
-      metalness: 0.65
+      roughness: 0.32,
+      metalness: 0.72,
+      clearcoat: 0.75
     });
     this.trimFrameMesh = new THREE.Mesh(trimGeo, trimMat);
     this.trimFrameMesh.position.y = -0.14;
@@ -214,7 +215,7 @@ export class WorldBoxRenderer3D {
     this.materials.push(trimMat);
 
     // 2. Terrain Voxel Columns (InstancedMesh, 1:1 indexed by y * gridW + x)
-    const tileGeo = new THREE.BoxGeometry(CELL_3D * 0.99, 1, CELL_3D * 0.99);
+    const tileGeo = new RoundedBoxGeometry(CELL_3D * 0.99, 1, CELL_3D * 0.99, 1, 0.04);
     const tileMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.76,
@@ -229,7 +230,7 @@ export class WorldBoxRenderer3D {
     this.materials.push(tileMat);
 
     // Mountain Snow Caps
-    const snowGeo = new THREE.BoxGeometry(CELL_3D * 0.76, 0.3, CELL_3D * 0.76);
+    const snowGeo = new RoundedBoxGeometry(CELL_3D * 0.76, 0.3, CELL_3D * 0.76, 1, 0.04);
     const snowMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.5,
@@ -243,7 +244,7 @@ export class WorldBoxRenderer3D {
     this.materials.push(snowMat);
 
     // Glowing Lava Tiles
-    const lavaGeo = new THREE.BoxGeometry(CELL_3D * 0.98, 0.22, CELL_3D * 0.98);
+    const lavaGeo = new RoundedBoxGeometry(CELL_3D * 0.98, 0.22, CELL_3D * 0.98, 1, 0.035);
     const lavaMat = new THREE.MeshStandardMaterial({
       color: 0xf97316,
       emissive: 0xea580c,
@@ -323,12 +324,13 @@ export class WorldBoxRenderer3D {
     this.materials.push(rockMat);
 
     const goldGeo = new THREE.OctahedronGeometry(0.21, 0);
-    const goldMat = new THREE.MeshStandardMaterial({
+    const goldMat = new THREE.MeshPhysicalMaterial({
       color: 0xfacc15,
       emissive: 0xca8a04,
-      emissiveIntensity: 0.75,
-      metalness: 0.88,
-      roughness: 0.18
+      emissiveIntensity: 0.8,
+      metalness: 0.9,
+      roughness: 0.14,
+      clearcoat: 1.0
     });
     this.goldMesh = new THREE.InstancedMesh(goldGeo, goldMat, MAX_RESOURCE_INST);
     this.goldMesh.castShadow = true;
@@ -381,7 +383,7 @@ export class WorldBoxRenderer3D {
     this.geometries.push(uBodyGeo);
     this.materials.push(uBodyMat);
 
-    const uHeadGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+    const uHeadGeo = new RoundedBoxGeometry(0.18, 0.18, 0.18, 2, 0.035);
     const uHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
     this.unitHeadMesh = new THREE.InstancedMesh(uHeadGeo, uHeadMat, MAX_UNIT_INST);
     this.unitHeadMesh.castShadow = true;
@@ -391,12 +393,13 @@ export class WorldBoxRenderer3D {
     this.materials.push(uHeadMat);
 
     const crownGeo = new THREE.CylinderGeometry(0.12, 0.08, 0.1, 6);
-    const crownMat = new THREE.MeshStandardMaterial({
+    const crownMat = new THREE.MeshPhysicalMaterial({
       color: 0xfacc15,
       emissive: 0xeab308,
-      emissiveIntensity: 1.35,
-      metalness: 0.9,
-      roughness: 0.15
+      emissiveIntensity: 1.4,
+      metalness: 0.92,
+      roughness: 0.12,
+      clearcoat: 1.0
     });
     this.crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, MAX_CROWN_INST);
     this.crownMesh.count = 0;
@@ -429,7 +432,7 @@ export class WorldBoxRenderer3D {
     this.geometries.push(auraGeo);
     this.materials.push(auraMat);
 
-    const wingGeo = new THREE.BoxGeometry(1.4, 0.06, 0.44);
+    const wingGeo = new RoundedBoxGeometry(1.4, 0.06, 0.44, 2, 0.02);
     const wingMat = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
       emissive: 0x991b1b,
@@ -485,7 +488,7 @@ export class WorldBoxRenderer3D {
     }
 
     // 8. Particles, Shockwaves & Sky Disaster Beams
-    const partGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    const partGeo = new RoundedBoxGeometry(0.14, 0.14, 0.14, 1, 0.03);
     const partMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.simParticleMesh = new THREE.InstancedMesh(partGeo, partMat, MAX_PARTICLES);
     this.simParticleMesh.count = 0;

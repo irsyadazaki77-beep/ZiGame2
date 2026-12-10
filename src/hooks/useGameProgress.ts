@@ -13,6 +13,7 @@ import { getGameBalanceConfig, ECONOMY_BALANCE_CONFIG } from '../config/balanceC
 import { toCanonicalGameId } from '../config/canonicalGames';
 import { economyService } from '../services/economyService';
 import { getWorldBossState } from '../services/bossRaidService';
+import { challengeService } from '../services/challengeService';
 
 export const useGameProgress = (
   profile: PlayerProfile,
@@ -251,7 +252,13 @@ export const useGameProgress = (
     checkAchievements(gameId, currentScore);
   }, [checkAchievements]);
 
-  const handleGameOver = useCallback(async (gameId: string, finalScore: number, sessionId?: string, sessionDuration?: number) => {
+  const handleGameOver = useCallback(async (
+    gameId: string,
+    finalScore: number,
+    sessionId?: string,
+    sessionDuration?: number,
+    options?: { skipScoreSubmit?: boolean }
+  ) => {
     // Validate score with server only if the user is authenticated with Firebase
     const activeUser = localStorage.getItem('zigame_active_user');
     const isOfflineProfile = activeUser && activeUser !== auth?.currentUser?.uid && activeUser !== auth?.currentUser?.email;
@@ -259,7 +266,9 @@ export const useGameProgress = (
 
     let serverNewCoinBalance: number | undefined;
 
-    if (isOfflineOrGuest) {
+    if (options?.skipScoreSubmit) {
+      // Score was already validated & submitted via Ranked Mode endpoint; continue with full meta-progression.
+    } else if (isOfflineOrGuest) {
       logger.info('Offline/Local profile detected. Score saved locally, not submitted to public cloud leaderboard.');
     } else {
       const result = await scoreService.submitScore({
@@ -311,7 +320,7 @@ export const useGameProgress = (
     } else {
       newStreak = 1;
     }
-    processGameSession(gameId, finalScore, sessionDuration || 0);
+    const sessionProgression = processGameSession(gameId, finalScore, sessionDuration || 0);
 
     setGames(updatedGames);
     storageService.saveGamesStats(updatedGames);
@@ -365,7 +374,29 @@ export const useGameProgress = (
     
     checkMissions('score', gameId, finalScore, isHighScore);
     checkAchievements(gameId, finalScore);
-  }, [checkAchievements, checkMissions, games, onUpdateProfile, processGameSession, profile.avatar, profile.lastPlayDate, profile.name, profile.streak, showToast, updateRecentlyPlayed]);
+
+    // Update Daily, Weekly, and Special Season 3 Challenges
+    try {
+      challengeService.generateChallengesIfOutdated(updatedGames);
+      const playedGame = updatedGames.find(g => g.id === gameId);
+      const updatedMasteryLevel =
+        typeof sessionProgression?.masteryLevel === 'number'
+          ? sessionProgression.masteryLevel
+          : (profile.mastery?.[gameId]?.level || 1);
+      const { newlyCompleted } = challengeService.updateChallengeProgress({
+        gameId,
+        genre: playedGame?.genre,
+        score: finalScore,
+        isPersonalBest: isHighScore,
+        masteryLevel: updatedMasteryLevel
+      });
+      newlyCompleted.forEach((ch) => {
+        showToast('Tantangan Selesai!', `${ch.title} siap diklaim di halaman Tantangan!`, 'success', ch.icon || '🏆');
+      });
+    } catch (err) {
+      logger.warn('Failed to update challenge progress after game over', { error: err as Error });
+    }
+  }, [checkAchievements, checkMissions, games, onUpdateProfile, processGameSession, profile, showToast, updateRecentlyPlayed]);
 
   const handleResetStats = useCallback(() => {
     setGames(INITIAL_GAMES);

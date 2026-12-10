@@ -172,9 +172,9 @@ describe('ZiGame v2.1 / v2.2 / v2.3 Roadmap Features — Comprehensive Unit Suit
       for (const k of keys) {
         const cfg = STUDIO_ATMOSPHERES_3D[k];
         expect(cfg.exposure).toBeGreaterThanOrEqual(0.85);
-        expect(cfg.exposure).toBeLessThanOrEqual(1.15);
-        expect(cfg.bloomStrength).toBeGreaterThanOrEqual(0.3);
-        expect(cfg.bloomStrength).toBeLessThanOrEqual(0.55);
+        expect(cfg.exposure).toBeLessThanOrEqual(1.18);
+        expect(cfg.bloomStrength).toBeGreaterThanOrEqual(0.12);
+        expect(cfg.bloomStrength).toBeLessThanOrEqual(0.35);
       }
     });
 

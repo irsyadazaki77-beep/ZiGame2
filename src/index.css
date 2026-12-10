@@ -36,39 +36,39 @@
 }
 
 :root {
-  /* Dark Theme — Cyberpunk Neon AA Generasi Baru */
-  --bg-base: #050811;
-  --surface-base: #090e1b;
-  --surface-subtle: #0e1526;
-  --surface-raised: #11192d;
-  --surface-card: #101729;
-  --surface-card-hover: #151f36;
-  --surface-hover: #17213a;
-  --surface-elevated: #1a2540;
-  --surface-overlay: #222f52;
-  --surface-sunken: #03050b;
+  /* Dark Theme — Minimalist Dark Studio (Apple Arcade / PS5 Aesthetic) */
+  --bg-base: #090b10;
+  --surface-base: #0d1017;
+  --surface-subtle: #131722;
+  --surface-raised: #161b26;
+  --surface-card: #121620;
+  --surface-card-hover: #171c28;
+  --surface-hover: #1a202e;
+  --surface-elevated: #1c2231;
+  --surface-overlay: #22293b;
+  --surface-sunken: #06080c;
 
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-primary: #f5f7fa;
+  --text-secondary: #9aa4b2;
+  --text-muted: #687385;
 
-  --border-subtle: rgba(148, 163, 184, 0.10);
-  --border-medium: rgba(56, 189, 248, 0.18);
-  --border-strong: rgba(56, 189, 248, 0.34);
-  --border-focus: #22d3ee;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-medium: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-focus: #e2e8f0;
 
-  --accent-primary: #6366f1;
-  --accent-primary-hover: #4f46e5;
-  
-  --grid-color: rgba(34, 211, 238, 0.035);
-  --scroll-track: #050811;
-  --scroll-thumb: #1e293b;
-  --scroll-thumb-hover: #334155;
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #0ea5e9;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --grid-color: rgba(255, 255, 255, 0.015);
+  --scroll-track: #090b10;
+  --scroll-thumb: #1f2533;
+  --scroll-thumb-hover: #313a4f;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
 }
 
 :root[data-theme="light"] {
@@ -102,11 +102,15 @@
   --scroll-thumb-hover: #94a3b8;
 }
 
-/* Global Mobile & Surface Optimization Rules */
+/* Global Mobile & Surface Optimization Rules (Android & iOS) */
 html, body, #root {
   background-color: var(--bg-base);
   color: var(--text-primary);
   overscroll-behavior: none;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;

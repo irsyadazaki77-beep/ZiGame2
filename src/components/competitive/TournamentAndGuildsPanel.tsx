@@ -50,6 +50,12 @@ export const TournamentAndGuildsPanel: React.FC<TournamentAndGuildsPanelProps> =
     profile.level || 1
   );
 
+  const nextDivision = TOURNAMENT_DIVISIONS.find((d) => d.minRating > tournamentData.rating) || null;
+  const playerRankIdx = tournamentData.standings.findIndex((s) => s.isPlayer);
+  const nearestRival = playerRankIdx > 0 ? tournamentData.standings[playerRankIdx - 1] : null;
+  const ptsToNextDiv = nextDivision ? Math.max(0, nextDivision.minRating - tournamentData.rating) : 0;
+  const ptsToRival = nearestRival ? Math.max(1, nearestRival.rating - tournamentData.rating + 1) : 0;
+
   const activeGuildId = profile.guildId || guildState.guildId || 'nova-syndicate';
   const activeGuild = CYBER_GUILDS.find((g) => g.id === activeGuildId) || CYBER_GUILDS[0];
   const guildChallenges = campaignAndGuildService.getGuildTeamChallenges(
@@ -243,6 +249,35 @@ export const TournamentAndGuildsPanel: React.FC<TournamentAndGuildsPanelProps> =
                   {tournamentData.division.badge} {tournamentData.rating.toLocaleString()} PTS
                 </div>
               </div>
+            </div>
+
+            {/* Target Promosi & Rival Terdekat */}
+            <div
+              className="p-3.5 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-wrap items-center justify-between gap-3"
+              data-testid="tournament-promotion-strip"
+            >
+              <div className="space-y-0.5 text-xs font-mono tabular-nums">
+                <div className="text-[11px] uppercase font-bold text-cyan-400">
+                  Target Promosi &amp; Rival Terdekat
+                </div>
+                <div className="text-text-secondary">
+                  {nearestRival
+                    ? `Butuh +${ptsToRival.toLocaleString()} PTS untuk menyalip #${nearestRival.rank} ${nearestRival.name}`
+                    : 'Anda memimpin klasemen bracket minggu ini!'}
+                  {nextDivision ? ` · Promosi ke ${nextDivision.name}: +${ptsToNextDiv.toLocaleString()} PTS` : ' · Divisi Puncak Tercapai'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  audioController.playClick();
+                  navigate(`/game/${FEATURED_TOURNAMENT_GAMES[0].id}`);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-mono font-black uppercase inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Play size={12} />
+                Kejar Poin
+              </button>
             </div>
 
             {/* Featured 3D Arena Brackets */}

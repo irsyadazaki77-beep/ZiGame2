@@ -1,4 +1,5 @@
 import { PlayerProfile } from '../types';
+import type { ActiveSkillId } from '../utils/hangarRuntime3D';
 
 export interface BossRaidMilestone {
   id: string;
@@ -11,11 +12,37 @@ export interface BossRaidMilestone {
   rewardBadgeId?: string;
 }
 
+export interface WeeklyBossDefinition {
+  bossId: string;
+  bossName: string;
+  bossTitle: string;
+  bossElement: 'Chrono' | 'Solaris' | 'Void' | 'Apex';
+  weakSkillId: ActiveSkillId;
+  modifierName: string;
+  modifierDesc: string;
+  accentHex: string;
+  accentNum: number;
+  armorColor: number;
+  coreColor: number;
+  recommendedPower: number;
+  baseMaxHp: number;
+  projectileSpeedMult: number;
+}
+
 export interface WorldBossState {
   weekKey: string;
   bossId: string;
   bossName: string;
   bossTitle: string;
+  bossElement: 'Chrono' | 'Solaris' | 'Void' | 'Apex';
+  weakSkillId: ActiveSkillId;
+  modifierName: string;
+  modifierDesc: string;
+  accentHex: string;
+  accentNum: number;
+  armorColor: number;
+  coreColor: number;
+  recommendedPower: number;
   bossMaxHp: number;
   bossHpRemaining: number;
   bossOverclockCycle: number;
@@ -29,12 +56,81 @@ export interface WorldBossState {
 const STORAGE_KEY = 'zigame_world_boss_raid_v1';
 export const WORLD_BOSS_UPDATED_EVENT = 'zigame:boss-raid-updated';
 
-export const WORLD_BOSS_META = {
-  bossId: 'chrono_titan_omega',
-  bossName: 'Chrono-Titan Omega',
-  bossTitle: 'Sentinel Reaktor Kuantum Sektor-09',
-  baseMaxHp: 500_000,
-};
+export const ROTATING_WEEKLY_BOSSES: WeeklyBossDefinition[] = [
+  {
+    bossId: 'chrono_titan_omega',
+    bossName: 'Chrono-Titan Omega',
+    bossTitle: 'Sentinel Reaktor Kuantum Sektor-09',
+    bossElement: 'Chrono',
+    weakSkillId: 'chrono',
+    modifierName: 'Overclock Salvo',
+    modifierDesc: 'Pylon menembakkan salvo beruntun dengan jendela Stagger lebar saat Chrono Overdrive aktif.',
+    accentHex: '#22d3ee',
+    accentNum: 0x22d3ee,
+    armorColor: 0x1e1b4b,
+    coreColor: 0xf59e0b,
+    recommendedPower: 3,
+    baseMaxHp: 500_000,
+    projectileSpeedMult: 1.0,
+  },
+  {
+    bossId: 'solaris_leviathan',
+    bossName: 'Solaris Leviathan',
+    bossTitle: 'Dreadnought Plasma Korona Sektor-04',
+    bossElement: 'Solaris',
+    weakSkillId: 'emp',
+    modifierName: 'Solar Flare Sweep',
+    modifierDesc: 'Pancaran laser menyapu lebih cepat; Ion EMP memutus muatan korona dan menggandakan Stagger.',
+    accentHex: '#f59e0b',
+    accentNum: 0xf59e0b,
+    armorColor: 0x451a03,
+    coreColor: 0xfef08a,
+    recommendedPower: 4,
+    baseMaxHp: 520_000,
+    projectileSpeedMult: 1.08,
+  },
+  {
+    bossId: 'aegis_void_warden',
+    bossName: 'Aegis Void Warden',
+    bossTitle: 'Benteng Gravitasi Dimensi Nol',
+    bossElement: 'Void',
+    weakSkillId: 'aegis',
+    modifierName: 'Phase Shield Matrix',
+    modifierDesc: 'Perisai orbital berotasi rapat; Aegis Shield menghancurkan pelat pelindung secara instan.',
+    accentHex: '#a855f7',
+    accentNum: 0xa855f7,
+    armorColor: 0x2e1065,
+    coreColor: 0xc084fc,
+    recommendedPower: 4,
+    baseMaxHp: 540_000,
+    projectileSpeedMult: 1.04,
+  },
+  {
+    bossId: 'apex_mecha_hydra',
+    bossName: 'Apex Mecha Hydra',
+    bossTitle: 'Kolosus Kembar Protokol Omega',
+    bossElement: 'Apex',
+    weakSkillId: 'emp',
+    modifierName: 'Twin Pylon Overload',
+    modifierDesc: 'Tembakan menyilang lebih padat di Fase 2 & 3 dengan hadiah bounty skor tinggi.',
+    accentHex: '#f43f5e',
+    accentNum: 0xf43f5e,
+    armorColor: 0x31102f,
+    coreColor: 0xfb7185,
+    recommendedPower: 5,
+    baseMaxHp: 560_000,
+    projectileSpeedMult: 1.12,
+  },
+];
+
+export function getWeeklyBossMetaForWeek(weekKey: string): WeeklyBossDefinition {
+  const match = /-W(\d+)$/.exec(weekKey);
+  const weekNum = match ? Number(match[1]) : 1;
+  const idx = Math.abs(weekNum) % ROTATING_WEEKLY_BOSSES.length;
+  return ROTATING_WEEKLY_BOSSES[idx] || ROTATING_WEEKLY_BOSSES[0];
+}
+
+export const WORLD_BOSS_META = getWeeklyBossMetaForWeek(getCurrentBossWeekKey());
 
 export const BOSS_RAID_MILESTONES: BossRaidMilestone[] = [
   {
@@ -82,12 +178,40 @@ export function getCurrentBossWeekKey(date = new Date()): string {
   return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
+export function getWeeklyResetCountdown(now = new Date()): {
+  days: number;
+  hours: number;
+  label: string;
+} {
+  const utcNow = now.getTime();
+  const day = now.getUTCDay() || 7; // Mon=1 .. Sun=7
+  const daysToNextMonday = 8 - day;
+  const nextReset = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + daysToNextMonday,
+    0,
+    0,
+    0
+  );
+  const diffMs = Math.max(0, nextReset - utcNow);
+  const totalHours = Math.floor(diffMs / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return {
+    days,
+    hours,
+    label: `${days}h ${hours}j`,
+  };
+}
+
 function createInitialState(weekKey: string, seedDamage = 0): WorldBossState {
   const safeDamage = Math.max(0, Math.floor(seedDamage));
-  const maxHp = WORLD_BOSS_META.baseMaxHp;
+  const meta = getWeeklyBossMetaForWeek(weekKey);
+  const maxHp = meta.baseMaxHp;
   const cycle = Math.floor(safeDamage / maxHp) + 1;
   const remainder = safeDamage % maxHp;
-  // Ambient community progress baseline (deterministic per week) so the live boss feels alive
+  // Ambient community progress baseline (deterministic per week)
   const weekHash = weekKey.split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 19, 0);
   const ambientChip = (weekHash % 140_000) + 65_000;
   const effectiveDamage = remainder + ambientChip;
@@ -95,9 +219,18 @@ function createInitialState(weekKey: string, seedDamage = 0): WorldBossState {
 
   return {
     weekKey,
-    bossId: WORLD_BOSS_META.bossId,
-    bossName: WORLD_BOSS_META.bossName,
-    bossTitle: WORLD_BOSS_META.bossTitle,
+    bossId: meta.bossId,
+    bossName: meta.bossName,
+    bossTitle: meta.bossTitle,
+    bossElement: meta.bossElement,
+    weakSkillId: meta.weakSkillId,
+    modifierName: meta.modifierName,
+    modifierDesc: meta.modifierDesc,
+    accentHex: meta.accentHex,
+    accentNum: meta.accentNum,
+    armorColor: meta.armorColor,
+    coreColor: meta.coreColor,
+    recommendedPower: meta.recommendedPower,
     bossMaxHp: maxHp,
     bossHpRemaining: hpLeft,
     bossOverclockCycle: cycle,
@@ -124,6 +257,7 @@ function saveState(state: WorldBossState): void {
 
 export function getWorldBossState(profile?: Partial<PlayerProfile> | null): WorldBossState {
   const weekKey = getCurrentBossWeekKey();
+  const meta = getWeeklyBossMetaForWeek(weekKey);
   const profileDamage = Math.max(0, Math.floor(Number(profile?.bossRaidDamage) || 0));
 
   try {
@@ -132,18 +266,34 @@ export function getWorldBossState(profile?: Partial<PlayerProfile> | null): Worl
       if (raw) {
         const parsed = JSON.parse(raw) as WorldBossState;
         if (parsed && parsed.weekKey === weekKey && typeof parsed.bossMaxHp === 'number') {
-          if (profileDamage > parsed.playerTotalDamage) {
-            const delta = profileDamage - parsed.playerTotalDamage;
-            const nextHp = parsed.bossHpRemaining - delta;
+          const enriched: WorldBossState = {
+            ...parsed,
+            bossId: meta.bossId,
+            bossName: meta.bossName,
+            bossTitle: meta.bossTitle,
+            bossElement: meta.bossElement,
+            weakSkillId: meta.weakSkillId,
+            modifierName: meta.modifierName,
+            modifierDesc: meta.modifierDesc,
+            accentHex: meta.accentHex,
+            accentNum: meta.accentNum,
+            armorColor: meta.armorColor,
+            coreColor: meta.coreColor,
+            recommendedPower: meta.recommendedPower,
+          };
+          if (profileDamage > enriched.playerTotalDamage) {
+            const delta = profileDamage - enriched.playerTotalDamage;
+            const nextHp = enriched.bossHpRemaining - delta;
             const wrapped =
               nextHp <= 0
                 ? {
-                    bossHpRemaining: parsed.bossMaxHp + (nextHp % parsed.bossMaxHp),
-                    bossOverclockCycle: parsed.bossOverclockCycle + Math.ceil(Math.abs(nextHp) / parsed.bossMaxHp) + 1,
+                    bossHpRemaining: enriched.bossMaxHp + (nextHp % enriched.bossMaxHp),
+                    bossOverclockCycle:
+                      enriched.bossOverclockCycle + Math.ceil(Math.abs(nextHp) / enriched.bossMaxHp) + 1,
                   }
-                : { bossHpRemaining: nextHp, bossOverclockCycle: parsed.bossOverclockCycle };
+                : { bossHpRemaining: nextHp, bossOverclockCycle: enriched.bossOverclockCycle };
             const synced: WorldBossState = {
-              ...parsed,
+              ...enriched,
               ...wrapped,
               playerTotalDamage: profileDamage,
               updatedAt: new Date().toISOString(),
@@ -151,7 +301,7 @@ export function getWorldBossState(profile?: Partial<PlayerProfile> | null): Worl
             saveState(synced);
             return synced;
           }
-          return parsed;
+          return enriched;
         }
       }
     }

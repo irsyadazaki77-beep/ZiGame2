@@ -13,6 +13,7 @@ import {
   QualityLevel3D,
   buildCyberActionHero3D
 } from '../../utils/threeStage';
+import { buildPowerUpOrb3D, createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
 import { Orbit, Zap } from 'lucide-react';
 
 interface GravityHazard3D {
@@ -20,6 +21,7 @@ interface GravityHazard3D {
   x: number;
   onCeiling: boolean;
   type: 'spike' | 'orb';
+  grazed?: boolean;
 }
 
 const CEILING_Y = 4.4;
@@ -39,7 +41,9 @@ export default function GravityShiftGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordGraze
   } = useGameEngine({
     gameId: 'gravity-shift',
     onGameOver,
@@ -74,6 +78,7 @@ export default function GravityShiftGame({
     setPolarity(s.inverted ? 'CEILING' : 'FLOOR');
     audioController.playJump();
     stageRef.current?.kickFov(3.5);
+    stageRef.current?.setCameraBank(s.inverted ? 0.085 : -0.085);
   }, []);
 
   const handleStart = useCallback(() => {
@@ -156,13 +161,14 @@ export default function GravityShiftGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build Upper Ceiling Deck
-    const ceilingMat = new THREE.MeshStandardMaterial({
+    // Build Upper Ceiling Deck (PBR Clearcoat Metallic)
+    const ceilingMat = new THREE.MeshPhysicalMaterial({
       color: 0x0f172a,
-      metalness: 0.75,
-      roughness: 0.35
+      metalness: 0.78,
+      roughness: 0.28,
+      clearcoat: 0.8
     });
-    const ceilingMesh = new THREE.Mesh(new THREE.BoxGeometry(40, 0.3, 6), ceilingMat);
+    const ceilingMesh = new THREE.Mesh(createRoundedBoxGeometry(40, 0.3, 6, 2, 0.08), ceilingMat);
     ceilingMesh.position.set(0, CEILING_Y + 0.15, 0);
     stage.scene.add(ceilingMesh);
 
@@ -171,7 +177,7 @@ export default function GravityShiftGame({
       emissive: 0x06b6d4,
       emissiveIntensity: 0.85
     });
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(40, 0.08, 0.15), railMat);
+    const topRail = new THREE.Mesh(createRoundedBoxGeometry(40, 0.08, 0.15, 2, 0.03), railMat);
     topRail.position.set(0, CEILING_Y, 2.2);
     const botRail = topRail.clone();
     botRail.position.set(0, 0.04, 2.2);
@@ -183,20 +189,16 @@ export default function GravityShiftGame({
     hero.group.position.set(-4.5, 0, 0);
     stage.scene.add(hero.group);
 
-    const spikeMat = new THREE.MeshStandardMaterial({
+    const spikeMat = new THREE.MeshPhysicalMaterial({
       color: 0xf43f5e,
       emissive: 0xe11d48,
       emissiveIntensity: 0.75,
-      roughness: 0.25
+      roughness: 0.2,
+      metalness: 0.65,
+      clearcoat: 0.85
     });
     const spikeGeo1 = new THREE.ConeGeometry(0.42, 1.25, 6);
     const spikeGeo2 = new THREE.ConeGeometry(0.32, 0.95, 6);
-    const orbMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.9
-    });
-    const orbGeo = new THREE.OctahedronGeometry(0.45, 0);
 
     const createHazardPool = (type: GravityHazard3D['type'], prewarm: number) =>
       new ObjectPool<GravityHazard3D>(
@@ -209,15 +211,17 @@ export default function GravityShiftGame({
             cone2.position.set(0.45, 0.48, 0);
             g.add(cone1, cone2);
           } else {
-            const orb = new THREE.Mesh(orbGeo, orbMat);
-            g.add(orb);
+            const orb = buildPowerUpOrb3D('overdrive', stage.isSoftwareGl);
+            orb.group.position.y = -0.5;
+            g.add(orb.group);
           }
           g.visible = false;
           stage.scene.add(g);
-          return { mesh: g, x: 16, onCeiling: false, type };
+          return { mesh: g, x: 16, onCeiling: false, type, grazed: false };
         },
         (h) => {
           h.mesh.visible = false;
+          h.grazed = false;
         },
         prewarm
       );
@@ -229,36 +233,57 @@ export default function GravityShiftGame({
     hazardPoolsRef.current = hazardPools;
     const hazardTypes: GravityHazard3D['type'][] = ['spike', 'orb'];
 
+    stage.setOverdriveHandler(() => {
+      const spikes = hazardPools.spike.getActiveItems();
+      let cleared = 0;
+      for (let i = spikes.length - 1; i >= 0; i--) {
+        const sp = spikes[i];
+        stage.debris.spawn(sp.x, sp.onCeiling ? CEILING_Y - 0.6 : 0.6, 0, 8, 0xf43f5e, 8.5);
+        hazardPools.spike.release(i);
+        cleared++;
+      }
+      const bonus = 100 + cleared * 25;
+      addScore(bonus);
+      stage.spawnFloatingText(`GRAVITY PULSE +${bonus}!`, -4.5, 2.2, 0, '#fde047', { scale: 1.3 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       if (gameStateRef.current !== 'playing') return;
 
       const s = stateRef.current;
-      s.speed = Math.min(25, s.speed + dt * 0.35);
-      s.distAcc += s.speed * dt;
+      director.step(dt);
+      const pace = director.getPaceMultiplier(1.0);
+      s.speed = Math.min(26, s.speed + dt * 0.35);
+      const effSpeed = s.speed * Math.min(1.2, Math.max(0.9, pace));
+      stage.setCameraSpeedBoost(Math.max(0, (effSpeed - 13.5) / 14));
+
+      s.distAcc += effSpeed * dt;
       if (s.distAcc >= 2.5) {
         const pts = Math.floor(s.distAcc / 2.5);
         s.distAcc -= pts * 2.5;
         addScore(pts);
       }
 
-      s.y = THREE.MathUtils.damp(s.y, s.targetY, 14, dt);
+      s.y = THREE.MathUtils.damp(s.y, s.targetY, 15, dt);
       hero.group.position.set(-4.5, s.y, 0);
       const targetRotZ = s.inverted ? Math.PI : 0;
-      hero.group.rotation.z = THREE.MathUtils.damp(hero.group.rotation.z, targetRotZ, 14, dt);
+      hero.group.rotation.z = THREE.MathUtils.damp(hero.group.rotation.z, targetRotZ, 15, dt);
 
-      const swing = Math.sin(elapsed * s.speed * 1.2) * 0.55;
+      const swing = Math.sin(elapsed * effSpeed * 1.2) * 0.55;
       hero.legL.rotation.x = swing;
       hero.legR.rotation.x = -swing;
 
-      // Spawn hazards
+      // Spawn hazards with smooth DDA pacing
       s.spawnTimer -= dt;
       if (s.spawnTimer <= 0) {
-        s.spawnTimer = Math.max(0.38, 1.05 - (s.speed - 13.5) * 0.035);
+        const baseGap = Math.max(0.38, 1.05 - (effSpeed - 13.5) * 0.034);
+        s.spawnTimer = baseGap * director.getSpawnIntervalScale(1.0);
         const onCeiling = Math.random() > 0.5;
-        const type: GravityHazard3D['type'] = Math.random() < 0.75 ? 'spike' : 'orb';
+        const type: GravityHazard3D['type'] = Math.random() < 0.74 ? 'spike' : 'orb';
         const h = hazardPools[type].acquire();
         h.x = 16;
         h.onCeiling = onCeiling;
+        h.grazed = false;
         if (type === 'spike') {
           h.mesh.rotation.z = onCeiling ? Math.PI : 0;
           h.mesh.position.set(16, onCeiling ? CEILING_Y : 0, 0);
@@ -268,38 +293,50 @@ export default function GravityShiftGame({
         h.mesh.visible = true;
       }
 
-      // Update hazards
+      // Update hazards with fair hitboxes & tight flip graze bonus
       for (const hType of hazardTypes) {
         const pool = hazardPools[hType];
         const activeList = pool.getActiveItems();
         for (let i = activeList.length - 1; i >= 0; i--) {
           const h = activeList[i];
-          h.x -= s.speed * dt;
+          h.x -= effSpeed * dt;
           h.mesh.position.x = h.x;
           if (h.type === 'orb') {
             h.mesh.rotation.y += dt * 4;
           }
 
-          // Check collision with hero at x = -4.5
-          if (Math.abs(h.x - -4.5) < 0.72) {
-            const sameSide = h.onCeiling ? s.y > CEILING_Y * 0.55 : s.y < CEILING_Y * 0.45;
+          const hitRange = h.type === 'orb' ? 0.96 : 0.6;
+          if (Math.abs(h.x - -4.5) < hitRange) {
+            const sameSide = h.onCeiling ? s.y > CEILING_Y * 0.62 : s.y < CEILING_Y * 0.38;
             if (sameSide) {
               if (h.type === 'orb') {
                 pool.release(i);
                 addScore(30);
                 audioController.playScore();
+                stage.triggerImpactJuice({
+                  x: -4.5,
+                  y: s.y + (s.inverted ? -0.7 : 0.7),
+                  z: 0,
+                  colorHex: 0x22d3ee,
+                  trauma: 0.16,
+                  shockwaveRadius: 3.4,
+                  debrisCount: 6,
+                });
                 stage.particles.burst(-4.5, s.y + (s.inverted ? -0.8 : 0.8), 0, 18, 0x22d3ee, 7);
                 stage.spawnFloatingText('+30 ORB!', -4.5, s.y + (s.inverted ? -1.1 : 1.1), 0, '#22d3ee', { scale: 1.1 });
                 continue;
               } else {
                 pool.release(i);
-                stage.particles.burst(-4.5, s.y + (s.inverted ? -0.8 : 0.8), 0, 36, 0xf43f5e, 10);
+                stage.triggerFinisherSlowMo(-4.5, s.y + (s.inverted ? -0.6 : 0.6), 0, 0xf43f5e);
                 stage.spawnFloatingText('IMPACT!', -4.5, s.y + 0.8, 0, '#f43f5e', { scale: 1.3 });
-                stage.triggerTrauma(0.75);
                 audioController.playGameOver();
                 triggerGameOver(scoreRef.current);
                 return;
               }
+            } else if (h.type === 'spike' && !h.grazed && s.y > CEILING_Y * 0.2 && s.y < CEILING_Y * 0.8) {
+              // Mid-air clutch gravity flip graze!
+              h.grazed = true;
+              recordGraze(-4.5, s.y, 0, 20);
             }
           }
 
@@ -317,7 +354,7 @@ export default function GravityShiftGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordGraze, scoreRef, triggerGameOver]);
 
   return (
     <div
@@ -326,7 +363,7 @@ export default function GravityShiftGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-cyan-400">
             <Orbit className="w-3.5 h-3.5" /> GRAVITASI: {polarity}

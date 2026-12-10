@@ -25,6 +25,7 @@ import {
 } from '../../config/battlePassConfig';
 import {
   BOSS_RAID_MILESTONES,
+  WORLD_BOSS_META,
   getWorldBossState,
   recordBossRaidDamage,
   claimBossRaidMilestone,
@@ -138,10 +139,10 @@ describe('ZIGAME 3.0 Major Update — Comprehensive Unit Suite', () => {
     });
   });
 
-  describe('Pillar 3: Titan Boss Raid 3D & Weekly World Boss Chrono-Titan Omega', () => {
+  describe('Pillar 3: Titan Boss Raid 3D & Weekly Rotating World Bosses', () => {
     it('tracks damage, wraps overclock cycle on defeat, and enforces idempotent milestone claims', () => {
       const initial = getWorldBossState();
-      expect(initial.bossName).toBe('Chrono-Titan Omega');
+      expect(initial.bossName).toBe(WORLD_BOSS_META.bossName);
       expect(initial.bossOverclockCycle).toBe(1);
 
       const hit1 = recordBossRaidDamage(6_000, { countAsSession: true });
@@ -262,4 +263,100 @@ describe('ZIGAME 3.0 Major Update — Comprehensive Unit Suite', () => {
       expect(merged.profile.bossRaidDamage).toBe(15500);
     });
   });
+
+  describe('ZIGAME 3.0 Polish & Critical Bug-Fix Regressions', () => {
+    it('registers 3D Arena VFX items in authoritative shopCatalog and syncs unlockedVfx & equippedVfxColor cleanly', async () => {
+      const { getAuthoritativeCatalogItem, DEFAULT_VFX_IDS, DEFAULT_VFX_COLOR } = await import('../../config/shopCatalog');
+      const { economyService } = await import('../../services/economyService');
+      const { storageService } = await import('../../services/storageService');
+
+      const solar = getAuthoritativeCatalogItem('vfx_solar_nova');
+      expect(solar).not.toBeNull();
+      expect(solar?.type).toBe('vfx');
+      expect(solar?.cost).toBe(140);
+
+      storageService.saveProfile(makeProfile({ coins: 300 }));
+      const buyRes = await economyService.buyItem('vfx_solar_nova');
+      expect(buyRes.success).toBe(true);
+      expect(buyRes.remainingCoins).toBe(160);
+
+      const base = makeProfile({ unlockedVfx: [...DEFAULT_VFX_IDS], equippedVfxColor: DEFAULT_VFX_COLOR });
+      const d1 = computeSyncStateDigest(base, [], [], [], []);
+      const d2 = computeSyncStateDigest({ ...base, unlockedVfx: [...DEFAULT_VFX_IDS, 'vfx_solar_nova'], equippedVfxColor: 0xfacc15 }, [], [], [], []);
+      expect(d1).not.toBe(d2);
+
+      const merged = mergeUserData(
+        {
+          profile: makeProfile({ unlockedVfx: [...DEFAULT_VFX_IDS, 'vfx_magenta_flux'], equippedVfxColor: 0xec4899 }),
+          games: [],
+          achievements: [],
+          missions: [],
+          recentlyPlayed: [],
+        },
+        {
+          profile: makeProfile({ unlockedVfx: ['vfx_solar_nova'], equippedVfxColor: 0xfacc15 }),
+          games: [],
+          achievements: [],
+          missions: [],
+          recentlyPlayed: [],
+        }
+      );
+      expect(merged.profile.unlockedVfx).toContain('vfx_cyan_pulse');
+      expect(merged.profile.unlockedVfx).toContain('vfx_solar_nova');
+      expect(merged.profile.unlockedVfx).not.toContain('vfx_magenta_flux');
+      expect(merged.profile.equippedVfxColor).toBe(0xfacc15);
+    });
+
+    it('generates Season 3 special challenge, tracks masteryLevel progress, and resolves authoritative reward', async () => {
+      const { challengeService } = await import('../../services/challengeService');
+      const { resolveAuthoritativeReward } = await import('../../config/rewardCatalog');
+      const { getDefaultFallbackSeason } = await import('../../server/persistence/seasons');
+
+      const fallbackSeason = getDefaultFallbackSeason(Date.now());
+      expect(fallbackSeason.seasonId).toBe('season_3_neon_ascension');
+      expect(fallbackSeason.name).toBe('Season 3: Neon Ascension');
+
+      const generated = challengeService.generateChallengesIfOutdated([]);
+      const special = generated.find((c) => c.frequency === 'special');
+      expect(special).toBeDefined();
+      expect(special?.id).toBe('special_season_3_neon_ascension');
+      expect(special?.title).toBe('Neon Ascension Vanguard');
+      expect(special?.description).toContain('Season 3');
+
+      const rewardDef = resolveAuthoritativeReward('special_season_3_neon_ascension', 'challenge');
+      expect(rewardDef).not.toBeNull();
+      expect(rewardDef?.rewardCoins).toBe(500);
+      expect(rewardDef?.rewardXp).toBe(1000);
+
+      const { updatedChallenges, newlyCompleted } = challengeService.updateChallengeProgress({
+        gameId: 'boss-raid',
+        genre: 'Action',
+        score: 2500,
+        isPersonalBest: true,
+        masteryLevel: 5,
+      });
+
+      const updatedSpecial = updatedChallenges.find((c) => c.id === 'special_season_3_neon_ascension');
+      expect(updatedSpecial?.progress).toBe(5);
+      expect(updatedSpecial?.completed).toBe(true);
+      expect(newlyCompleted.some((c) => c.id === 'special_season_3_neon_ascension')).toBe(true);
+    });
+
+    it('releases all held virtual touch/keyboard actions via InputManager.releaseAllActions', async () => {
+      const { inputManager } = await import('../../services/inputService');
+      const released: string[] = [];
+      const unsub = inputManager.subscribe({
+        onActionUp: (action) => released.push(action),
+      });
+
+      inputManager.dispatchAction('LEFT', true, 'touch');
+      inputManager.dispatchAction('PRIMARY', true, 'touch');
+      inputManager.releaseAllActions('touch');
+
+      expect(released).toContain('LEFT');
+      expect(released).toContain('PRIMARY');
+      unsub();
+    });
+  });
 });
+

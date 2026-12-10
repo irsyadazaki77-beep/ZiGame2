@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PieceColor, PieceType } from './chessEngine';
+import { createRoundedBoxGeometry } from '../../../utils/threeStage';
 
 export function boardCoordToWorld(row: number, col: number): THREE.Vector3 {
   return new THREE.Vector3((col - 3.5) * 1.0, 0.18, (row - 3.5) * 1.0);
@@ -151,11 +152,11 @@ export function buildWizardChessPieceGroup(type: PieceType, color: PieceColor, i
     headMesh.castShadow = true;
     group.add(headMesh);
 
-    const visorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.16), metalMat);
+    const visorMesh = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.06, 0.16, 0.02, 2), metalMat);
     visorMesh.position.set(0, topY + 0.13, 0.08);
     group.add(visorMesh);
 
-    const shieldMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.05), metalMat);
+    const shieldMesh = new THREE.Mesh(createRoundedBoxGeometry(0.24, 0.32, 0.05, 0.018, 2), metalMat);
     shieldMesh.position.set(-0.16, topY - 0.12, 0.18);
     shieldMesh.rotation.y = 0.25;
     shieldMesh.castShadow = true;
@@ -170,7 +171,7 @@ export function buildWizardChessPieceGroup(type: PieceType, color: PieceColor, i
     coreCrystal.position.y = topY + 0.28;
     group.add(coreCrystal);
   } else if (type === 'n') {
-    const neckMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, 0.24), stoneMat);
+    const neckMesh = new THREE.Mesh(createRoundedBoxGeometry(0.2, 0.34, 0.24, 0.06, 2), stoneMat);
     neckMesh.position.set(0, topY + 0.14, 0.02);
     neckMesh.rotation.x = -0.25;
     neckMesh.castShadow = true;
@@ -211,11 +212,11 @@ export function buildWizardChessPieceGroup(type: PieceType, color: PieceColor, i
     headMesh.position.y = topY + 0.15;
     group.add(headMesh);
 
-    const crossVert = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.18, 0.045), accentMat);
+    const crossVert = new THREE.Mesh(createRoundedBoxGeometry(0.045, 0.18, 0.045, 0.015, 2), accentMat);
     crossVert.position.y = topY + 0.42;
     group.add(crossVert);
 
-    const crossHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.045, 0.045), accentMat);
+    const crossHoriz = new THREE.Mesh(createRoundedBoxGeometry(0.13, 0.045, 0.045, 0.015, 2), accentMat);
     crossHoriz.position.y = topY + 0.44;
     group.add(crossHoriz);
   }

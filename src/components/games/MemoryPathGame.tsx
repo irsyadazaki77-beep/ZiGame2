@@ -8,7 +8,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Footprints, Eye, Zap } from 'lucide-react';
 
@@ -125,7 +126,7 @@ export default function MemoryPathGame({
       emissiveIntensity: 0.65
     });
     const railL = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.42, BRIDGE_ROWS * step + 0.6),
+      createRoundedBoxGeometry(0.18, 0.42, BRIDGE_ROWS * step + 0.6, 0.06, 2),
       railMat
     );
     railL.position.set(-(BRIDGE_COLS * step) / 2 - 0.25, 0.25, 0);
@@ -133,7 +134,7 @@ export default function MemoryPathGame({
     railR.position.x = (BRIDGE_COLS * step) / 2 + 0.25;
     stage.scene.add(railL, railR);
 
-    const tileGeo = new THREE.BoxGeometry(1.22, 0.25, 1.22);
+    const tileGeo = createRoundedBoxGeometry(1.22, 0.25, 1.22, 0.06, 2);
     const tiles: BridgeTile3D[][] = [];
     const allMeshes: THREE.Mesh[] = [];
 
@@ -278,6 +279,16 @@ export default function MemoryPathGame({
 
     container.addEventListener('pointerdown', onPointerDown);
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = pathStateRef.current;
+      st.previewTimer = Math.max(st.previewTimer, 1.6);
+      syncBridgeVisuals(true);
+      const bonus = 100 * st.round;
+      addScore(bonus);
+      stage.spawnFloatingText(`PATH ILLUMINATED +${bonus}!`, 0, 1.6, 0, '#38bdf8', { scale: 1.25 });
+    });
+
     stage.startLoop((dt) => {
       const damp = Math.min(1, dt * 14);
       for (const m of allMeshes) {
@@ -309,7 +320,7 @@ export default function MemoryPathGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-blue-500/20 select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-blue-400">
             <Footprints className="w-3.5 h-3.5" /> RONDE {round}

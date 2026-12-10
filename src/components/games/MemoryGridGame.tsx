@@ -8,7 +8,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Brain, Timer, Zap } from 'lucide-react';
 
@@ -137,14 +138,14 @@ export default function MemoryGridGame({
       new THREE.TorusGeometry(0.26, 0.08, 8, 20),
       new THREE.DodecahedronGeometry(0.3, 0),
       new THREE.ConeGeometry(0.3, 0.5, 6),
-      new THREE.BoxGeometry(0.42, 0.42, 0.42),
+      createRoundedBoxGeometry(0.42, 0.42, 0.42, 0.08, 2),
       new THREE.SphereGeometry(0.28, 12, 12),
       new THREE.CylinderGeometry(0.24, 0.24, 0.42, 8),
       new THREE.IcosahedronGeometry(0.32, 0)
     ];
 
     const step = 1.45;
-    const cardGeo = new THREE.BoxGeometry(1.18, 0.16, 1.18);
+    const cardGeo = createRoundedBoxGeometry(1.18, 0.16, 1.18, 0.05, 2);
     const backMat = new THREE.MeshPhysicalMaterial({
       color: 0x1e293b,
       metalness: 0.82,
@@ -181,7 +182,7 @@ export default function MemoryGridGame({
       stage.scene.add(group);
 
       const collider = new THREE.Mesh(
-        new THREE.BoxGeometry(1.25, 0.8, 1.25),
+        createRoundedBoxGeometry(1.25, 0.8, 1.25, 0.08, 1),
         new THREE.MeshBasicMaterial({ visible: false })
       );
       collider.position.set(wx, 0.4, wz);
@@ -287,6 +288,15 @@ export default function MemoryGridGame({
 
     container.addEventListener('pointerdown', onPointerDown);
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = memStateRef.current;
+      st.timeLeft = Math.min(60, st.timeLeft + 10);
+      setTimeLeft(Math.ceil(st.timeLeft));
+      addScore(120);
+      stage.spawnFloatingText('HOLO-SCANNER +10s & +120!', 0, 1.65, 0, '#38bdf8', { scale: 1.25 });
+    });
+
     stage.startLoop((dt) => {
       if (gameStateRef.current === 'playing') {
         const st = memStateRef.current;
@@ -331,7 +341,7 @@ export default function MemoryGridGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-purple-500/20 select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-purple-400">
             <Brain className="w-3.5 h-3.5" /> PASANGAN: {pairsFound} / 8

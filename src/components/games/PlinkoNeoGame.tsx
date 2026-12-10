@@ -11,7 +11,8 @@ import {
   CameraPreset3D,
   QualityLevel3D,
   createHoloLabelSprite3D,
-  dampValue
+  dampValue,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Coins, Sparkles, Zap } from 'lucide-react';
 
@@ -146,7 +147,10 @@ export default function PlinkoNeoGame({
       emissive: 0x9333ea,
       emissiveIntensity: 0.75
     });
-    const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 11.8), railMat);
+    const wallL = new THREE.Mesh(
+      createRoundedBoxGeometry(0.24, 0.55, 11.8, 0.08, 2),
+      railMat
+    );
     wallL.position.set(-4.55, 0.275, -0.3);
     const wallR = wallL.clone();
     wallR.position.x = 4.55;
@@ -181,7 +185,7 @@ export default function PlinkoNeoGame({
     for (let i = 0; i < 5; i++) {
       const px = (i - 2) * 1.65;
       const pocket = new THREE.Mesh(
-        new THREE.BoxGeometry(1.42, 0.38, 0.9),
+        createRoundedBoxGeometry(1.42, 0.38, 0.9, 0.1, 2),
         new THREE.MeshStandardMaterial({
           color: pocketColors[i],
           emissive: pocketColors[i],
@@ -366,7 +370,7 @@ export default function PlinkoNeoGame({
         onPointerDown={dropBall}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-amber-400">
             <Coins className="w-3.5 h-3.5" /> BOLA TERSISA: {ballsLeft}

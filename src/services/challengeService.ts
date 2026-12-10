@@ -53,14 +53,16 @@ export const challengeService = {
     }
 
 
-    // Ensure Special Seasonal Challenge exists
+    // Ensure Special Seasonal Challenge exists for the active Season 3 and clean up stale uncompleted old season specials
     const seasonId = SEASON_CONFIG.activeSeason.id;
-    const hasSeasonal = updated.some(c => c.id === `special_${seasonId}`);
-    if (!hasSeasonal) {
+    const activeSpecialId = `special_${seasonId}`;
+    updated = updated.filter(c => !(c.frequency === 'special' && c.id !== activeSpecialId && !c.claimed));
+    const existingSpecialIdx = updated.findIndex(c => c.id === activeSpecialId);
+    if (existingSpecialIdx === -1) {
       updated.push({
-        id: `special_${seasonId}`,
-        title: 'Cyber Genesis Vanguard',
-        description: 'Capai minimal Mastery Level 5 pada salah satu game unggulan Season 1',
+        id: activeSpecialId,
+        title: 'Neon Ascension Vanguard',
+        description: `Capai minimal Mastery Level 5 pada salah satu arena unggulan ${SEASON_CONFIG.activeSeason.name}`,
         frequency: 'special',
         category: 'featured',
         target: 5,
@@ -72,6 +74,13 @@ export const challengeService = {
         expiryDate: SEASON_CONFIG.activeSeason.endAt,
         icon: '🛡️'
       });
+    } else if (updated[existingSpecialIdx].description.includes('Season 1')) {
+      updated[existingSpecialIdx] = {
+        ...updated[existingSpecialIdx],
+        title: 'Neon Ascension Vanguard',
+        description: `Capai minimal Mastery Level 5 pada salah satu arena unggulan ${SEASON_CONFIG.activeSeason.name}`,
+        expiryDate: SEASON_CONFIG.activeSeason.endAt
+      };
     }
 
     this.saveChallenges(updated);
@@ -95,8 +104,12 @@ export const challengeService = {
 
       let newProgress = ch.progress;
 
+      // Special seasonal mastery milestone challenge
+      if (ch.id.startsWith('special_') && typeof event.masteryLevel === 'number') {
+        newProgress = Math.max(newProgress, Math.floor(event.masteryLevel));
+      }
       // Score target in specific game
-      if (ch.category === 'score' && ch.gameId && ch.gameId === event.gameId) {
+      else if (ch.category === 'score' && ch.gameId && ch.gameId === event.gameId) {
         if (event.score >= ch.target) newProgress = ch.target;
       }
       // General accumulation score

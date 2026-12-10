@@ -10,8 +10,11 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  MotionRibbonPool3D
 } from '../../utils/threeStage';
+import { createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { Zap, Sparkles } from 'lucide-react';
 
 interface PipeGate3D {
@@ -29,48 +32,91 @@ function buildCyberBird3D(): {
   group: THREE.Group;
   wingL: THREE.Mesh;
   wingR: THREE.Mesh;
+  shieldMesh: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
+
   const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfacc15,
-    metalness: 0.45,
-    roughness: 0.22,
-    clearcoat: 0.85
+    color: hangar.primaryNum,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness,
+    emissive: hangar.accentNum,
+    emissiveIntensity: Math.min(0.22, hangar.emissiveIntensity * 0.4),
   });
   const beakMat = new THREE.MeshStandardMaterial({
     color: 0xf97316,
-    roughness: 0.3
+    metalness: 0.4,
+    roughness: 0.28,
   });
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x06b6d4,
-    emissiveIntensity: 0.9
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: hangar.accentNum,
+    emissive: hangar.accentNum,
+    emissiveIntensity: 1.65,
+    roughness: 0.18,
   });
 
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 14, 14), bodyMat);
-  body.scale.set(1.25, 0.95, 0.9);
+  // Sculpted aerodynamic fuselage
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.4, 18, 16), bodyMat);
+  body.scale.set(1.32, 0.92, 0.88);
   body.castShadow = true;
   group.add(body);
 
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.38, 6), beakMat);
+  // Crest visor stripe
+  const crest = new THREE.Mesh(createRoundedBoxGeometry(0.46, 0.1, 0.22, 2, 0.03), accentMat);
+  crest.position.set(0.08, 0.34, 0);
+  group.add(crest);
+
+  // Tapered metallic beak
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.42, 8), beakMat);
   beak.rotation.z = -Math.PI / 2;
-  beak.position.set(0.52, 0, 0);
+  beak.position.set(0.58, -0.02, 0);
   group.add(beak);
 
-  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), eyeMat);
-  eye.position.set(0.28, 0.14, 0.28);
+  // Glowing twin eyes
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), accentMat);
+  eye.position.set(0.3, 0.13, 0.28);
   const eye2 = eye.clone();
   eye2.position.z = -0.28;
   group.add(eye, eye2);
 
-  const wingGeo = new THREE.BoxGeometry(0.38, 0.08, 0.55);
+  // Chamfered swept cyber-wings (zero raw BoxGeometry)
+  const wingGeo = createRoundedBoxGeometry(0.44, 0.08, 0.62, 2, 0.03);
   const wingL = new THREE.Mesh(wingGeo, bodyMat);
-  wingL.position.set(0, 0.05, 0.42);
-  const wingR = wingL.clone();
-  wingR.position.z = -0.42;
+  wingL.position.set(-0.04, 0.05, 0.46);
+  const wingTipL = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.04, 0.12, 2, 0.015), accentMat);
+  wingTipL.position.set(0, 0, 0.26);
+  wingL.add(wingTipL);
+
+  const wingR = new THREE.Mesh(wingGeo, bodyMat);
+  wingR.position.set(-0.04, 0.05, -0.46);
+  const wingTipR = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.04, 0.12, 2, 0.015), accentMat);
+  wingTipR.position.set(0, 0, -0.26);
+  wingR.add(wingTipR);
   group.add(wingL, wingR);
 
-  return { group, wingL, wingR };
+  // Rear ion tail thruster
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.38, 10), accentMat);
+  tail.rotation.z = Math.PI / 2;
+  tail.position.set(-0.56, 0.02, 0);
+  group.add(tail);
+
+  // Optional Aegis phase shield bubble
+  const shieldMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.75, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: hangar.skill.id === 'aegis' ? 0xa855f7 : hangar.accentNum,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.42,
+    })
+  );
+  shieldMesh.visible = false;
+  group.add(shieldMesh);
+
+  return { group, wingL, wingR, shieldMesh };
 }
 
 export default function FlappyPixelGame({
@@ -88,7 +134,9 @@ export default function FlappyPixelGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordGraze
   } = useGameEngine({
     gameId: 'flappy-pixel',
     onGameOver,
@@ -108,6 +156,7 @@ export default function FlappyPixelGame({
     y: 4.0,
     vy: 0,
     gates: 0,
+    invulnTimer: 0,
     spawnTimer: 0.4
   });
 
@@ -116,6 +165,7 @@ export default function FlappyPixelGame({
   const flap = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     birdStateRef.current.vy = 8.4;
+    stageRef.current?.setCameraBank(-0.045);
     audioController.playJump();
   }, []);
 
@@ -125,9 +175,11 @@ export default function FlappyPixelGame({
       y: 4.0,
       vy: 4.5,
       gates: 0,
+      invulnTimer: 0,
       spawnTimer: 0.4
     };
     setGatesPassed(0);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -192,25 +244,44 @@ export default function FlappyPixelGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
+    const hangar = getResolvedHangarVisuals();
     const bird = buildCyberBird3D();
     bird.group.position.set(-2.5, 4.0, 0);
     stage.scene.add(bird.group);
 
+    // Slipstream Flight Ribbon matching Hangar trail
+    const flightRibbon = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 8 : 16,
+      radius: 0.12,
+      decayRate: 4.8,
+      color: hangar.trailNum,
+    });
+    let ribbonAcc = 0;
+
     const pipeMat = new THREE.MeshPhysicalMaterial({
-      color: 0x10b981,
+      color: 0x0f766e,
       emissive: 0x059669,
       emissiveIntensity: 0.35,
-      metalness: 0.65,
-      roughness: 0.25,
-      clearcoat: 0.8
+      metalness: 0.72,
+      roughness: 0.22,
+      clearcoat: 0.85
+    });
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.5,
     });
     const coinMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       emissive: 0xeab308,
-      emissiveIntensity: 0.85
+      emissiveIntensity: 0.95
     });
 
-    const unitPipeGeo = new THREE.CylinderGeometry(0.55, 0.55, 1, 14);
+    const unitPipeGeo = new THREE.CylinderGeometry(0.55, 0.55, 1, 16);
+    const collarGeo = new THREE.TorusGeometry(0.62, 0.085, 10, 20);
+    collarGeo.rotateX(Math.PI / 2);
     const coinGeo = new THREE.OctahedronGeometry(0.35, 0);
     const GAP_HALF = 1.65;
 
@@ -219,8 +290,16 @@ export default function FlappyPixelGame({
         const g = new THREE.Group();
         const botPipe = new THREE.Mesh(unitPipeGeo, pipeMat);
         botPipe.castShadow = true;
+        const botCollar = new THREE.Mesh(collarGeo, collarMat);
+        botCollar.position.y = 0.5;
+        botPipe.add(botCollar);
+
         const topPipe = new THREE.Mesh(unitPipeGeo, pipeMat);
         topPipe.castShadow = true;
+        const topCollar = new THREE.Mesh(collarGeo, collarMat);
+        topCollar.position.y = -0.5;
+        topPipe.add(topCollar);
+
         const coinMesh = new THREE.Mesh(coinGeo, coinMat);
         g.add(botPipe, topPipe, coinMesh);
         g.visible = false;
@@ -243,6 +322,32 @@ export default function FlappyPixelGame({
     );
     pipePoolRef.current = pipePool;
 
+    // Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
+    stage.setOverdriveHandler(() => {
+      const b = birdStateRef.current;
+      const skill = getResolvedHangarVisuals().skill;
+      if (skill.id === 'aegis') {
+        b.invulnTimer = Math.max(b.invulnTimer, skill.durationSec);
+        stage.spawnFloatingText('AEGIS PHASE 5.5s!', -2.5, b.y + 1.0, 0, '#c084fc', { scale: 1.3 });
+      } else if (skill.id === 'chrono') {
+        b.invulnTimer = Math.max(b.invulnTimer, 2.0);
+        addScore(120);
+        stage.spawnFloatingText('CHRONO GLIDE +120!', -2.5, b.y + 1.0, 0, '#fbbf24', { scale: 1.3 });
+      } else {
+        const activePipes = pipePool.getActiveItems();
+        let cleared = 0;
+        for (let i = activePipes.length - 1; i >= 0; i--) {
+          const p = activePipes[i];
+          stage.debris.spawn(p.x, p.gapY, 0, 8, 0x22d3ee, 8.5);
+          pipePool.release(i);
+          cleared++;
+        }
+        const bonus = 100 + cleared * 35;
+        addScore(bonus);
+        stage.spawnFloatingText(`ION GATE BLAST +${bonus}!`, -2.5, b.y + 1.0, 0, '#22d3ee', { scale: 1.3 });
+      }
+    });
+
     stage.startLoop((dt, elapsed) => {
       const wingAngle = Math.sin(elapsed * 18) * 0.55;
       bird.wingL.rotation.x = wingAngle;
@@ -251,25 +356,47 @@ export default function FlappyPixelGame({
       if (gameStateRef.current !== 'playing') return;
 
       const b = birdStateRef.current;
-      b.vy -= 21.5 * dt;
+      director.step(dt);
+      const pace = director.getPaceMultiplier(1.0);
+      b.vy -= 21.2 * dt;
       b.y += b.vy * dt;
 
-      bird.group.position.set(-2.5, b.y, 0);
-      bird.group.rotation.z = THREE.MathUtils.clamp(b.vy * 0.06, -0.65, 0.55);
-
-      if (b.y < 0.35 || b.y > 8.2) {
-        stage.particles.burst(-2.5, Math.max(0.5, b.y), 0, 32, 0xef4444, 9);
-        stage.triggerTrauma(0.75);
-        audioController.playGameOver();
-        triggerGameOver(scoreRef.current);
-        return;
+      // Soft top ceiling cushion instead of sudden unfair instant death
+      if (b.y > 8.15) {
+        b.y = 8.15;
+        b.vy = Math.min(0, b.vy * -0.2);
       }
 
-      // Spawn 3D Pipe Gates
+      if (b.invulnTimer > 0) b.invulnTimer = Math.max(0, b.invulnTimer - dt);
+      bird.group.position.set(-2.5, b.y, 0);
+      bird.group.rotation.z = THREE.MathUtils.clamp(b.vy * 0.06, -0.65, 0.55);
+      bird.shieldMesh.visible = b.invulnTimer > 0;
+      bird.shieldMesh.rotation.y = elapsed * 3.5;
+
+      ribbonAcc += dt;
+      if (ribbonAcc >= 0.025) {
+        ribbonAcc = 0;
+        flightRibbon.pushPoint(-3.0, b.y, 0);
+      }
+      flightRibbon.update(dt);
+
+      if (b.y < 0.3) {
+        if (b.invulnTimer > 0) {
+          b.y = 0.6;
+          b.vy = 7.2;
+        } else {
+          stage.triggerFinisherSlowMo(-2.5, 0.5, 0, 0xef4444);
+          audioController.playGameOver();
+          triggerGameOver(scoreRef.current);
+          return;
+        }
+      }
+
+      // Spawn 3D Pipe Gates with smooth DDA pacing
       b.spawnTimer -= dt;
       if (b.spawnTimer <= 0) {
-        b.spawnTimer = 1.55;
-        const gapY = 2.4 + Math.random() * 3.2;
+        b.spawnTimer = 1.56 * director.getSpawnIntervalScale(1.0);
+        const gapY = 2.4 + Math.random() * 3.1;
         const botH = Math.max(0.5, gapY - GAP_HALF);
         const topYStart = gapY + GAP_HALF;
         const topH = Math.max(0.5, 9.0 - topYStart);
@@ -291,27 +418,36 @@ export default function FlappyPixelGame({
       }
 
       const activePipes = pipePool.getActiveItems();
+      const scrollSpeed = 5.4 * Math.min(1.24, Math.max(0.92, pace));
       for (let i = activePipes.length - 1; i >= 0; i--) {
         const p = activePipes[i];
-        p.x -= 5.4 * dt;
+        p.x -= scrollSpeed * dt;
         p.group.position.x = p.x;
         p.coinMesh.rotation.y += dt * 4;
 
-        // Check collision at bird x = -2.5
-        if (Math.abs(p.x - -2.5) < 0.78) {
-          if (!p.coinCollected && Math.abs(b.y - p.gapY) < 0.95) {
+        // Fair hitbox at bird x = -2.5 (forgiving 0.66 horizontal, generous coin pickup 1.15)
+        if (Math.abs(p.x - -2.5) < 0.68) {
+          if (!p.coinCollected && Math.abs(b.y - p.gapY) < 1.15) {
             p.coinCollected = true;
             p.coinMesh.visible = false;
             addScore(15);
             audioController.playScore();
+            stage.triggerImpactJuice({
+              x: -2.5,
+              y: p.gapY,
+              z: 0,
+              colorHex: 0xfacc15,
+              trauma: 0.14,
+              shockwaveRadius: 2.8,
+              debrisCount: 5,
+            });
             stage.particles.burst(-2.5, p.gapY, 0, 14, 0xfacc15, 6);
             stage.spawnFloatingText('+15 COIN!', -2.5, p.gapY + 0.65, 0, '#facc15', { scale: 1.1 });
           }
 
-          if (Math.abs(b.y - p.gapY) > GAP_HALF - 0.3) {
-            stage.particles.burst(-2.5, b.y, 0, 34, 0xef4444, 10);
+          if (Math.abs(b.y - p.gapY) > GAP_HALF - 0.24 && b.invulnTimer <= 0) {
+            stage.triggerFinisherSlowMo(-2.5, b.y, 0, 0xef4444);
             stage.spawnFloatingText('CRASH!', -2.5, b.y + 0.6, 0, '#ef4444', { scale: 1.3 });
-            stage.triggerTrauma(0.75);
             audioController.playGameOver();
             triggerGameOver(scoreRef.current);
             return;
@@ -322,9 +458,15 @@ export default function FlappyPixelGame({
           p.passed = true;
           b.gates += 1;
           setGatesPassed(b.gates);
-          addScore(10);
-          stage.spawnFloatingText('+10', -2.5, b.y + 0.7, 0, '#38bdf8', { scale: 0.95 });
-          audioController.playClick();
+          stage.registerStyleAction(42, 12, 'GATE CLEAR');
+          // Reward razor-close pipe graze!
+          if (Math.abs(b.y - p.gapY) > GAP_HALF - 0.58) {
+            recordGraze(-2.5, b.y + 0.75, 0, 18);
+          } else {
+            addScore(10);
+            stage.spawnFloatingText('+10', -2.5, b.y + 0.7, 0, '#38bdf8', { scale: 0.95 });
+            audioController.playClick();
+          }
         }
 
         if (p.x < -10) {
@@ -339,7 +481,7 @@ export default function FlappyPixelGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordGraze, scoreRef, triggerGameOver]);
 
   return (
     <div
@@ -348,7 +490,7 @@ export default function FlappyPixelGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-amber-400">
             <Sparkles className="w-3.5 h-3.5" /> GERBANG: {gatesPassed}

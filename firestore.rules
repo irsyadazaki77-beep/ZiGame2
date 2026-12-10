@@ -89,10 +89,77 @@ service cloud.firestore {
         && (!('battlePassPremium' in data.profile) || data.profile.battlePassPremium is bool)
         && (!('claimedBattlePassIds' in data.profile) || (data.profile.claimedBattlePassIds is list && data.profile.claimedBattlePassIds.size() <= 150 && (data.profile.claimedBattlePassIds.size() == 0 || data.profile.claimedBattlePassIds[0] is string)))
         && (!('bossRaidDamage' in data.profile) || (data.profile.bossRaidDamage is number && data.profile.bossRaidDamage >= 0))
+        && (!('unlockedVfx' in data.profile) || (data.profile.unlockedVfx is list && data.profile.unlockedVfx.size() <= 32 && (data.profile.unlockedVfx.size() == 0 || data.profile.unlockedVfx[0] is string)))
+        && (!('equippedVfxColor' in data.profile) || (data.profile.equippedVfxColor is number && data.profile.equippedVfxColor >= 0 && data.profile.equippedVfxColor <= 16777215))
+        && (!('loadout3D' in data.profile) || (
+          data.profile.loadout3D is map
+          && data.profile.loadout3D.keys().hasOnly([
+            'chassisId',
+            'pilotAvatarId',
+            'materialFinish',
+            'primaryHex',
+            'accentHex',
+            'trailEffectId',
+            'announcerEnabled',
+            'spatialAudioEnabled',
+            'unlockedChassis',
+            'unlockedFinishes',
+            'unlockedTrails',
+            'skillTree'
+          ])
+          && (!('chassisId' in data.profile.loadout3D) || (data.profile.loadout3D.chassisId is string && data.profile.loadout3D.chassisId.size() <= 32))
+          && (!('pilotAvatarId' in data.profile.loadout3D) || (data.profile.loadout3D.pilotAvatarId is string && data.profile.loadout3D.pilotAvatarId.size() <= 32))
+          && (!('materialFinish' in data.profile.loadout3D) || (data.profile.loadout3D.materialFinish is string && data.profile.loadout3D.materialFinish.size() <= 32))
+          && (!('primaryHex' in data.profile.loadout3D) || (data.profile.loadout3D.primaryHex is string && data.profile.loadout3D.primaryHex.size() <= 16))
+          && (!('accentHex' in data.profile.loadout3D) || (data.profile.loadout3D.accentHex is string && data.profile.loadout3D.accentHex.size() <= 16))
+          && (!('trailEffectId' in data.profile.loadout3D) || (data.profile.loadout3D.trailEffectId is string && data.profile.loadout3D.trailEffectId.size() <= 32))
+          && (!('announcerEnabled' in data.profile.loadout3D) || data.profile.loadout3D.announcerEnabled is bool)
+          && (!('spatialAudioEnabled' in data.profile.loadout3D) || data.profile.loadout3D.spatialAudioEnabled is bool)
+          && (!('unlockedChassis' in data.profile.loadout3D) || (data.profile.loadout3D.unlockedChassis is list && data.profile.loadout3D.unlockedChassis.size() <= 24))
+          && (!('unlockedFinishes' in data.profile.loadout3D) || (data.profile.loadout3D.unlockedFinishes is list && data.profile.loadout3D.unlockedFinishes.size() <= 24))
+          && (!('unlockedTrails' in data.profile.loadout3D) || (data.profile.loadout3D.unlockedTrails is list && data.profile.loadout3D.unlockedTrails.size() <= 24))
+          && (!('skillTree' in data.profile.loadout3D) || (data.profile.loadout3D.skillTree is map && data.profile.loadout3D.skillTree.keys().size() <= 16))
+        ))
         && (!('games' in data) || (data.games is list && data.games.size() <= 100))
         && (!('achievements' in data) || (data.achievements is list && data.achievements.size() <= 300))
         && (!('missions' in data) || (data.missions is list && data.missions.size() <= 50))
         && (!('recentlyPlayed' in data) || (data.recentlyPlayed is list && data.recentlyPlayed.size() <= 50));
+    }
+
+    function isValidUgcArena(data) {
+      return data.keys().hasAll(['id', 'title', 'authorUid', 'authorName', 'gameId', 'gridSize', 'tiles', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'authorUid',
+          'authorName',
+          'gameId',
+          'theme',
+          'gridSize',
+          'tiles',
+          'heights',
+          'isPublic',
+          'verifiedClear',
+          'likesCount',
+          'playsCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 48
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 48
+        && (!('theme' in data) || (data.theme is string && data.theme.size() <= 32))
+        && data.gridSize is number && data.gridSize >= 4 && data.gridSize <= 12
+        && data.tiles is list && data.tiles.size() >= 16 && data.tiles.size() <= 144 && data.tiles[0] is number
+        && (!('heights' in data) || (data.heights is list && data.heights.size() <= 144 && (data.heights.size() == 0 || data.heights[0] is number)))
+        && data.isPublic is bool
+        && (!('verifiedClear' in data) || data.verifiedClear is bool)
+        && (!('likesCount' in data) || (data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 1000000))
+        && (!('playsCount' in data) || (data.playsCount is number && data.playsCount >= 0 && data.playsCount <= 10000000))
+        && data.createdAt is number && data.createdAt > 0
+        && data.updatedAt is number && data.updatedAt >= data.createdAt;
     }
 
     function isValidCloudSave(data) {
@@ -325,6 +392,58 @@ service cloud.firestore {
     // Processed Actions for Idempotency (Server Admin Only via Admin SDK)
     match /processedActions/{actionKey} {
       allow read, write: if false;
+    }
+
+    // Community 3D UGC Arenas (Public gallery readable by signed-in/public viewers for published arenas; writes strictly validated & owner-bound)
+    match /ugcArenas/{arenaId} {
+      allow get: if isValidId(arenaId) && (existing().isPublic == true || (isSignedIn() && existing().authorUid == request.auth.uid) || isAdmin());
+      allow list: if existing().isPublic == true || (isSignedIn() && existing().authorUid == request.auth.uid) || isAdmin();
+
+      allow create: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(arenaId)
+        && isValidUgcArena(incoming())
+        && incoming().id == arenaId
+        && incoming().authorUid == request.auth.uid
+        && (!('likesCount' in incoming()) || incoming().likesCount == 0)
+        && (!('playsCount' in incoming()) || incoming().playsCount == 0)
+        && isNotBanned();
+
+      allow update: if isSignedIn()
+        && isValidId(arenaId)
+        && isValidUgcArena(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().authorUid == request.auth.uid
+            && isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'theme',
+              'gridSize',
+              'tiles',
+              'heights',
+              'isPublic',
+              'verifiedClear',
+              'updatedAt'
+            ])
+          )
+          || (
+            existing().isPublic == true
+            && isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'playsCount', 'updatedAt'])
+            && (!('likesCount' in incoming()) || !('likesCount' in existing()) || (incoming().likesCount >= existing().likesCount && incoming().likesCount <= existing().likesCount + 1))
+            && (!('playsCount' in incoming()) || !('playsCount' in existing()) || (incoming().playsCount >= existing().playsCount && incoming().playsCount <= existing().playsCount + 1))
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(arenaId)
+        && (existing().authorUid == request.auth.uid || isAdmin());
     }
   }
 }

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { ApiError } from '../errors';
 import { requireCanonicalGameId, CANONICAL_GAME_METADATA, CanonicalGameId } from '../../config/canonicalGames';
-import { getGameBalanceConfig, PROGRESSION_CONFIG, ECONOMY_BALANCE_CONFIG } from '../../config/balanceConfig';
+import { getGameBalanceConfig, PROGRESSION_CONFIG, ECONOMY_BALANCE_CONFIG, SEASON_CONFIG } from '../../config/balanceConfig';
 import {
   isFirestoreAvailable,
   getDb,
@@ -276,7 +276,7 @@ export async function executeScoreSubmission({
           timestamp: nowMs,
           dateStr: getUtcDateString(nowMs),
           weekStr: getIsoWeekString(nowMs),
-          seasonId: 'season_1',
+          seasonId: SEASON_CONFIG.activeSeason.id,
           isRanked: false
         });
 
@@ -535,7 +535,7 @@ export async function executeScoreSubmission({
       timestamp: nowMs,
       dateStr: getUtcDateString(nowMs),
       weekStr: getIsoWeekString(nowMs),
-      seasonId: 'season_1',
+      seasonId: SEASON_CONFIG.activeSeason.id,
       isRanked: false
     };
     memoryStore.gameHistory.push(historyEntry);

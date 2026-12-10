@@ -14,7 +14,7 @@ export function useGameSession(
   activeGame: GameStats | undefined,
   profile: PlayerProfile,
   onScoreUpdate: (gameId: string, score: number) => void,
-  onGameOver: (gameId: string, score: number, sessionId?: string, durationMs?: number) => void
+  onGameOver: (gameId: string, score: number, sessionId?: string, durationMs?: number, options?: { skipScoreSubmit?: boolean }) => void
 ) {
   const [key, setKey] = useState(0);
   const [isRankedMode, setIsRankedMode] = useState(false);
@@ -141,6 +141,9 @@ export function useGameSession(
         competitiveRatingChange = res.ratingChange;
         competitiveTier = res.newTier;
       }
+
+      // Run full meta-progression (Battle Pass XP, Daily Missions, Challenges, Guild XP, Mastery, Achievements)
+      onGameOver(activeGame.id, score, consumedSessionId, sessionDuration, { skipScoreSubmit: true });
 
       competitiveService.startRankedSession(activeGame.id).then((nextSession) => {
         if (nextSession?.sessionId) {

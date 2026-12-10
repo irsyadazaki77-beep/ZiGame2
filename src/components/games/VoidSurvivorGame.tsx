@@ -14,6 +14,13 @@ import {
   buildCyberActionHero3D,
   triggerMeshHitFlash
 } from '../../utils/threeStage';
+import {
+  computeFairRadius,
+  sweptCircleHit2D,
+  computePredictiveIntercept
+} from '../../utils/gameLogic3D';
+import { buildContactShadowPlane3D, createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals, WaveDirector3D } from '../../utils/hangarRuntime3D';
 import { gameFx } from '../../utils/gameFx';
 import { Shield, Sword, Sparkles, Heart } from 'lucide-react';
 
@@ -21,6 +28,8 @@ interface VoidMonster3D {
   mesh: THREE.Group;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   hp: number;
   maxHp: number;
   speed: number;
@@ -33,6 +42,8 @@ interface VoidBolt3D {
   mesh: THREE.Mesh;
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   damage: number;
@@ -52,20 +63,24 @@ function buildVoidMonsterMesh(type: VoidMonster3D['type']): THREE.Group {
   const color = type === 'voidlord' ? 0xf43f5e : type === 'brute' ? 0xa855f7 : 0x8b5cf6;
   const scale = type === 'voidlord' ? 1.55 : type === 'brute' ? 1.15 : 0.72;
 
-  const bodyMat = new THREE.MeshStandardMaterial({
+  g.add(buildContactShadowPlane3D(1.05 * scale, 1.05 * scale, 0.45));
+
+  const bodyMat = new THREE.MeshPhysicalMaterial({
     color,
-    roughness: 0.35,
-    metalness: 0.65
+    roughness: 0.25,
+    metalness: 0.72,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.16
   });
   const eyeMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xfacc15,
-    emissiveIntensity: 0.95
+    emissiveIntensity: 1.45
   });
   const spikeMat = new THREE.MeshStandardMaterial({
     color: 0x1e1b4b,
-    roughness: 0.6,
-    metalness: 0.8
+    roughness: 0.45,
+    metalness: 0.85
   });
 
   // 1. Core Carapace
@@ -107,7 +122,9 @@ export default function VoidSurvivorGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'void-survivor',
     onGameOver,
@@ -143,6 +160,7 @@ export default function VoidSurvivorGame({
   });
 
   const keysRef = useRef<Record<string, boolean>>({});
+  const waveDirectorRef = useRef(new WaveDirector3D(10, 3));
   const monsterPoolsRef = useRef<Record<VoidMonster3D['type'], ObjectPool<VoidMonster3D>> | null>(null);
   const boltPoolRef = useRef<ObjectPool<VoidBolt3D> | null>(null);
   const gemPoolRef = useRef<ObjectPool<XpGem3D> | null>(null);
@@ -154,16 +172,19 @@ export default function VoidSurvivorGame({
     while (g.children.length > 0) {
       g.remove(g.children[0]);
     }
-    const bladeMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.9,
-      roughness: 0.15,
-      metalness: 0.8
+    const hangar = getResolvedHangarVisuals();
+    const bladeMat = new THREE.MeshPhysicalMaterial({
+      color: hangar.accentNum,
+      emissive: hangar.trailNum,
+      emissiveIntensity: 1.15,
+      roughness: 0.14,
+      metalness: 0.78,
+      clearcoat: 0.9,
     });
+    const bladeGeo = createRoundedBoxGeometry(0.18, 0.08, 0.92, 2, 0.025);
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.85), bladeMat);
+      const blade = new THREE.Mesh(bladeGeo, bladeMat);
       blade.position.set(Math.cos(angle) * 2.2, 0.65, Math.sin(angle) * 2.2);
       blade.rotation.y = -angle;
       g.add(blade);
@@ -195,6 +216,7 @@ export default function VoidSurvivorGame({
       invuln: 0,
       spawnTimer: 0.5
     };
+    waveDirectorRef.current.reset(10);
     setHp(100);
     setLevel(1);
     setBladeCount(2);
@@ -276,9 +298,36 @@ export default function VoidSurvivorGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 8-part Cyber Hero
-    const hero = buildCyberActionHero3D(0xa855f7, 0x22d3ee);
+    // Build 8-part Cyber Hero (auto-skinned with Hangar 3D loadout) + Sculpted Arena Monoliths
+    const hangar = getResolvedHangarVisuals();
+    const hero = buildCyberActionHero3D(hangar.primaryNum, hangar.accentNum);
     stage.scene.add(hero.group);
+
+    // Sculpted obsidian perimeter monolith pillars for strong 3D spatial grounding
+    const monolithGeo = createRoundedBoxGeometry(1.15, 3.6, 1.15, 2, 0.16);
+    const monolithMat = new THREE.MeshPhysicalMaterial({
+      color: 0x120f24,
+      metalness: 0.72,
+      roughness: 0.34,
+      clearcoat: 0.65,
+    });
+    const runeGeo = createRoundedBoxGeometry(1.22, 0.18, 1.22, 2, 0.04);
+    const runeMat = new THREE.MeshStandardMaterial({
+      color: hangar.accentNum,
+      emissive: hangar.accentNum,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = Math.cos(angle) * (ARENA_BOUND + 1.4);
+      const pz = Math.sin(angle) * (ARENA_BOUND + 1.4);
+      const pillar = new THREE.Mesh(monolithGeo, monolithMat);
+      pillar.position.set(px, 1.8, pz);
+      const rune = new THREE.Mesh(runeGeo, runeMat);
+      rune.position.set(px, 2.85, pz);
+      stage.scene.add(pillar, rune);
+    }
 
     // Orbiting Plasma Blades Group
     const bladesGroup = new THREE.Group();
@@ -286,11 +335,11 @@ export default function VoidSurvivorGame({
     bladesGroupRef.current = bladesGroup;
     rebuildOrbitBlades(2);
 
-    const boltGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    const boltGeo = new THREE.SphereGeometry(0.18, 10, 10);
     const boltMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.95
+      color: hangar.accentNum,
+      emissive: hangar.trailNum,
+      emissiveIntensity: 1.35
     });
 
     const gemGeo = new THREE.OctahedronGeometry(0.24, 0);
@@ -305,7 +354,7 @@ export default function VoidSurvivorGame({
         const mesh = new THREE.Mesh(boltGeo, boltMat);
         mesh.visible = false;
         stage.scene.add(mesh);
-        return { mesh, x: 0, z: 0, vx: 0, vz: 0, damage: 1 };
+        return { mesh, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, damage: 1 };
       },
       (b) => {
         b.mesh.visible = false;
@@ -338,6 +387,8 @@ export default function VoidSurvivorGame({
             mesh,
             x: 0,
             z: 0,
+            vx: 0,
+            vz: 0,
             hp: 1,
             maxHp: 1,
             speed: 3.6,
@@ -359,6 +410,52 @@ export default function VoidSurvivorGame({
     };
     monsterPoolsRef.current = monsterPools;
     const monsterPoolTypes: VoidMonster3D['type'][] = ['swarmer', 'brute', 'voidlord'];
+
+    // Register Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
+    let chronoBarrageTimer = 0;
+    stage.setOverdriveHandler(() => {
+      const hs = heroStateRef.current;
+      const skill = getResolvedHangarVisuals().skill;
+
+      // Magnet-pull all active XP gems immediately on any Active Skill!
+      for (const gm of gemPool.getActiveItems()) {
+        gm.x = hs.x + (gm.x - hs.x) * 0.2;
+        gm.z = hs.z + (gm.z - hs.z) * 0.2;
+      }
+
+      if (skill.id === 'aegis') {
+        hs.hp = Math.min(hs.maxHp, hs.hp + 35);
+        hs.invuln = Math.max(hs.invuln, skill.durationSec);
+        setHp(hs.hp);
+        stage.spawnFloatingText('AEGIS SANCTUARY +35 HP', hs.x, 2.0, hs.z, '#c084fc', { scale: 1.35 });
+      } else if (skill.id === 'chrono') {
+        chronoBarrageTimer = skill.durationSec;
+        hs.hp = Math.min(hs.maxHp, hs.hp + 15);
+        hs.invuln = Math.max(hs.invuln, 2.2);
+        setHp(hs.hp);
+        stage.spawnFloatingText('CHRONO BARRAGE 2x!', hs.x, 2.0, hs.z, '#fbbf24', { scale: 1.35 });
+      } else {
+        hs.hp = Math.min(hs.maxHp, hs.hp + 25);
+        hs.invuln = Math.max(hs.invuln, 2.5);
+        setHp(hs.hp);
+        let cleared = 0;
+        for (const t of monsterPoolTypes) {
+          const pool = monsterPools[t];
+          const items = pool.getActiveItems();
+          for (let i = items.length - 1; i >= 0; i--) {
+            const m = items[i];
+            if (Math.hypot(m.x - hs.x, m.z - hs.z) < 12.0) {
+              stage.debris.spawn(m.x, 0.7, m.z, 8, 0x22d3ee, 8.0);
+              pool.release(i);
+              cleared++;
+            }
+          }
+        }
+        const bonus = 180 + cleared * 30;
+        addScore(bonus);
+        stage.spawnFloatingText(`VOID EMP NOVA +${bonus}!`, hs.x, 2.0, hs.z, '#22d3ee', { scale: 1.35 });
+      }
+    });
 
     stage.startLoop((dt, elapsed) => {
       if (gameStateRef.current !== 'playing') return;
@@ -397,13 +494,14 @@ export default function VoidSurvivorGame({
       stage.setFollowTarget(hs.x, 0, hs.z, 0.75);
 
       if (hs.invuln > 0) hs.invuln -= dt;
+      if (chronoBarrageTimer > 0) chronoBarrageTimer = Math.max(0, chronoBarrageTimer - dt);
 
       const totalActiveMonsters =
         monsterPools.swarmer.activeCount +
         monsterPools.brute.activeCount +
         monsterPools.voidlord.activeCount;
 
-      // Auto-fire arcane bolt at nearest monster
+      // Auto-fire arcane bolt at nearest monster (Chrono doubles fire cadence!)
       hs.boltCooldown -= dt;
       if (hs.boltCooldown <= 0 && totalActiveMonsters > 0) {
         let nearest: VoidMonster3D | null = null;
@@ -418,15 +516,25 @@ export default function VoidSurvivorGame({
           }
         }
         if (nearest && minDist < 16) {
-          hs.boltCooldown = hs.fireRate;
+          hs.boltCooldown = chronoBarrageTimer > 0 ? Math.max(0.1, hs.fireRate * 0.45) : hs.fireRate;
           const dx = nearest.x - hs.x;
-          const dz = nearest.z - hs.z;
-          const dist = Math.max(0.01, Math.hypot(dx, dz));
+          const lead = computePredictiveIntercept(
+            hs.x,
+            hs.z,
+            nearest.x,
+            nearest.z,
+            nearest.vx,
+            nearest.vz,
+            17,
+            0.85
+          );
           const b = boltPool.acquire();
           b.x = hs.x;
           b.z = hs.z;
-          b.vx = (dx / dist) * 16;
-          b.vz = (dz / dist) * 16;
+          b.prevX = hs.x;
+          b.prevZ = hs.z;
+          b.vx = lead.vx;
+          b.vz = lead.vz;
           b.damage = hs.damage;
           b.mesh.position.set(hs.x, 0.75, hs.z);
           b.mesh.visible = true;
@@ -434,10 +542,11 @@ export default function VoidSurvivorGame({
         }
       }
 
-      // Spawn Void Monsters around perimeter
+      // Spawn Void Monsters around perimeter (adaptive smooth pacing)
+      director.tick(dt);
       hs.spawnTimer -= dt;
       if (hs.spawnTimer <= 0 && totalActiveMonsters < 36) {
-        hs.spawnTimer = Math.max(0.32, 1.15 - hs.level * 0.06);
+        hs.spawnTimer = director.getSpawnInterval(Math.max(0.32, 1.15 - hs.level * 0.06), 0.28);
         const angle = Math.random() * Math.PI * 2;
         const dist = 11 + Math.random() * 4;
         const sx = THREE.MathUtils.clamp(hs.x + Math.cos(angle) * dist, -ARENA_BOUND, ARENA_BOUND);
@@ -450,6 +559,8 @@ export default function VoidSurvivorGame({
         const m = monsterPools[type].acquire();
         m.x = sx;
         m.z = sz;
+        m.vx = 0;
+        m.vz = 0;
         m.hp = type === 'voidlord' ? 6 + hs.level : type === 'brute' ? 3 : 1;
         m.maxHp = m.hp;
         m.speed = type === 'swarmer' ? 3.6 : type === 'brute' ? 2.5 : 2.1;
@@ -461,6 +572,8 @@ export default function VoidSurvivorGame({
       const activeBolts = boltPool.getActiveItems();
       for (let i = activeBolts.length - 1; i >= 0; i--) {
         const b = activeBolts[i];
+        b.prevX = b.x;
+        b.prevZ = b.z;
         b.x += b.vx * dt;
         b.z += b.vz * dt;
         b.mesh.position.set(b.x, 0.75, b.z);
@@ -478,8 +591,10 @@ export default function VoidSurvivorGame({
           const dx = hs.x - m.x;
           const dz = hs.z - m.z;
           const dist = Math.max(0.01, Math.hypot(dx, dz));
-          m.x += (dx / dist) * m.speed * dt;
-          m.z += (dz / dist) * m.speed * dt;
+          m.vx = (dx / dist) * m.speed;
+          m.vz = (dz / dist) * m.speed;
+          m.x += m.vx * dt;
+          m.z += m.vz * dt;
           m.mesh.position.set(m.x, Math.abs(Math.sin(elapsed * 6 + i)) * 0.15, m.z);
           m.mesh.lookAt(hs.x, 0.5, hs.z);
 
@@ -489,10 +604,11 @@ export default function VoidSurvivorGame({
             stage.particles.burst(m.x, 0.65, m.z, 2, 0x22d3ee, 4);
           }
 
-          // Bolt hits
+          // Swept Bolt hits (zero tunneling, generous player attack radius)
+          const boltHitR = computeFairRadius(m.radius + 0.24, 'playerAttack');
           for (let j = activeBolts.length - 1; j >= 0; j--) {
             const b = activeBolts[j];
-            if (Math.hypot(b.x - m.x, b.z - m.z) < m.radius + 0.25) {
+            if (sweptCircleHit2D(b.prevX, b.prevZ, b.x, b.z, m.x, m.z, boltHitR)) {
               const isCrit = b.damage >= 2;
               const displayDmg = Math.round(b.damage * 15);
               m.hp -= b.damage;
@@ -562,15 +678,33 @@ export default function VoidSurvivorGame({
             gem.value = xpVal;
             gem.mesh.position.set(mxPos, 0.35, mzPos);
             gem.mesh.visible = true;
+
+            const waveAdv = waveDirectorRef.current.recordProgress(isLord ? 3 : 1);
+            if (waveAdv.advanced && waveAdv.isBossWave) {
+              const monarch = monsterPools.voidlord.acquire();
+              const ang = Math.random() * Math.PI * 2;
+              monarch.x = THREE.MathUtils.clamp(hs.x + Math.cos(ang) * 11.5, -ARENA_BOUND, ARENA_BOUND);
+              monarch.z = THREE.MathUtils.clamp(hs.z + Math.sin(ang) * 11.5, -ARENA_BOUND, ARENA_BOUND);
+              monarch.hp = 14 + hs.level * 3;
+              monarch.maxHp = monarch.hp;
+              monarch.speed = 2.6;
+              monarch.xpValue = 65;
+              monarch.mesh.scale.setScalar(1.45);
+              monarch.mesh.position.set(monarch.x, 0, monarch.z);
+              monarch.mesh.visible = true;
+              stage.spawnFloatingText(`VOID MONARCH · WAVE ${waveAdv.wave}`, hs.x, 2.3, hs.z, '#fb7185', { scale: 1.4 });
+              audioController.setBgmIntensity('critical');
+            }
             continue;
           }
 
-          // Hero contact damage
-          if (dist < m.radius + 0.48 && hs.invuln <= 0) {
+          // Fair hero contact damage
+          if (dist < computeFairRadius(m.radius + 0.48, 'playerHurtbox') && hs.invuln <= 0) {
+            recordMistake();
             const dmgTaken = m.type === 'voidlord' ? 20 : 12;
             hs.hp = Math.max(0, hs.hp - dmgTaken);
             setHp(hs.hp);
-            hs.invuln = 0.65;
+            hs.invuln = 0.72;
             stage.triggerImpactJuice({
               x: hs.x,
               y: 0.8,
@@ -657,24 +791,22 @@ export default function VoidSurvivorGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, rebuildOrbitBlades, scoreRef, triggerGameOver]);
+  }, [addScore, director, rebuildOrbitBlades, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[260px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-purple-500/20">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+      <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 max-w-[calc(100%-8.5rem)]">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-purple-400">
             <Sparkles className="w-3.5 h-3.5" /> LVL {level}
           </span>
           <span aria-hidden="true">·</span>
           <span>SKOR: <strong className="text-white">{score}</strong></span>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+          <span aria-hidden="true">·</span>
           <span className="flex items-center gap-1 text-cyan-400 font-medium">
-            <Sword className="w-3.5 h-3.5" /> {bladeCount} ORBIT BLADES
+            <Sword className="w-3.5 h-3.5" /> {bladeCount} PEDANG
           </span>
           <span aria-hidden="true">·</span>
           <span className="flex items-center gap-1 text-emerald-400 font-semibold">

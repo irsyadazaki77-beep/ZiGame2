@@ -10,6 +10,7 @@ import {
   type CameraPreset3D,
   type QualityLevel3D
 } from '../../utils/threeStage';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -123,7 +124,7 @@ function buildArrowMesh(): THREE.Group {
     roughness: 0.25
   });
   const fletching = new THREE.Mesh(
-    new THREE.BoxGeometry(0.14, 0.02, 0.22),
+    new RoundedBoxGeometry(0.14, 0.02, 0.22, 2, 0.008),
     fletchingMat
   );
   fletching.position.z = 0.56;
@@ -140,12 +141,13 @@ function buildCompoundBow(): {
   sightMat: THREE.MeshStandardMaterial;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
 
   const riserMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0891b2,
-    metalness: 0.85,
-    roughness: 0.2,
-    clearcoat: 1.0
+    color: hangar.primaryHex,
+    metalness: hangar.pbr.metalness,
+    roughness: hangar.pbr.roughness,
+    clearcoat: hangar.pbr.clearcoat
   });
   const limbMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -631,6 +633,29 @@ export default function ArcheryNeoGame({ onGameOver, onScoreUpdate, highScore }:
       });
     };
 
+    stageCtrl.setOverdriveHandler(() => {
+      const st = rangeStateRef.current;
+      arrowsLeftRef.current += 3;
+      setArrowsLeft(arrowsLeftRef.current);
+      comboRef.current = Math.min(8, comboRef.current + 1);
+      setCombo(comboRef.current);
+      const bonus = 160 * comboRef.current;
+      addScore(bonus);
+      stageCtrl.triggerImpactJuice({
+        x: st.targetX,
+        y: st.targetY,
+        z: st.targetZ + 0.5,
+        colorHex: 0xfacc15,
+        trauma: 0.45,
+        chromatic: 0.55,
+        fovKick: 4.5,
+        shockwaveRadius: 4.8,
+        debrisCount: 16
+      });
+      stageCtrl.spawnFloatingText(`BULLSEYE STORM +${bonus}!`, st.targetX, st.targetY + 0.9, st.targetZ + 0.6, '#fde047', { scale: 1.35 });
+      showBanner(`BULLSEYE STORM OVERDRIVE! +3 PANAH & +${bonus}`);
+    });
+
     let drawHudAcc = 0;
     _camSmoothPos.set(0, 2.1, 3.2);
 
@@ -911,7 +936,7 @@ export default function ArcheryNeoGame({ onGameOver, onScoreUpdate, highScore }:
       )}
 
       {/* Top HUD */}
-      <div className="absolute top-2.5 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+      <div className="absolute top-2.5 left-3 right-28 sm:right-32 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 bg-slate-950/90 border border-white/10 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-mono tabular-nums">
           <span className={arrowsLeft <= 3 ? 'text-red-400 font-bold' : 'text-cyan-400 font-semibold'}>
             <Target className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />

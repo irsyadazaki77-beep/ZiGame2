@@ -6,12 +6,23 @@ import { GameRuntimeContext } from '../types/gameSdk';
 import {
   ThreeStageController,
   triggerMeshHitFlash,
-  FloatingTextOptions3D
+  FloatingTextOptions3D,
+  DIFFICULTY_MODES_3D
 } from '../utils/threeStage';
+import {
+  InputBuffer3D,
+  CoyoteTimer3D,
+  AdaptiveDifficultyDirector3D
+} from '../utils/gameLogic3D';
 import { gamepadController } from '../sdk/gamepadController';
 import { audioController } from '../sdk/audioController';
 import { gameFx } from '../utils/gameFx';
 import { haptics } from '../utils/haptics';
+import {
+  activeSkillBus,
+  getResolvedHangarVisuals,
+  type ActiveSkillTriggerEvent,
+} from '../utils/hangarRuntime3D';
 
 export interface ScoreFxOptions {
   x?: number;
@@ -20,6 +31,8 @@ export interface ScoreFxOptions {
   text?: string;
   color?: string | number;
   scale?: number;
+  styleAction?: string;
+  skipDifficultyMultiplier?: boolean;
 }
 
 export type GameEngineState = GameLifecycleState;
@@ -69,6 +82,11 @@ export function useGameEngine({
       onRestart: () => onRestartRef.current?.()
     });
   }, [gameId]);
+
+  // Shared zero-GC gameplay logic kernel instances (available to all 41 games)
+  const inputBufferRef = useRef<InputBuffer3D>(new InputBuffer3D(3));
+  const coyoteTimerRef = useRef<CoyoteTimer3D>(new CoyoteTimer3D());
+  const directorRef = useRef<AdaptiveDifficultyDirector3D>(new AdaptiveDifficultyDirector3D());
 
   // React State Mirrors
   const [gameState, setGameStateInternal] = useState<GameEngineState>(() => ctx.lifecycle.getState() as GameEngineState);
@@ -149,6 +167,38 @@ export function useGameEngine({
     ctx.loop.start(callback);
   }, [ctx]);
 
+  // Input Buffer, Coyote Time & Adaptive Director Helpers
+  const bufferAction = useCallback((action: string, windowMs = 140) => {
+    inputBufferRef.current.buffer(action, windowMs);
+  }, []);
+
+  const consumeBuffered = useCallback((action: string): boolean => {
+    return inputBufferRef.current.consume(action);
+  }, []);
+
+  const refreshCoyote = useCallback((name: string, durationSec = 0.125) => {
+    coyoteTimerRef.current.refresh(name, durationSec);
+  }, []);
+
+  const consumeCoyote = useCallback((name: string): boolean => {
+    return coyoteTimerRef.current.consume(name);
+  }, []);
+
+  const isCoyoteActive = useCallback((name: string): boolean => {
+    return coyoteTimerRef.current.isActive(name);
+  }, []);
+
+  const getAdaptivePace = useCallback((): number => {
+    const stage = ThreeStageController.getActiveStage();
+    const diffSpeed = stage ? DIFFICULTY_MODES_3D[stage.getDifficultyMode()]?.speedMultiplier ?? 1.0 : 1.0;
+    return directorRef.current.getPaceMultiplier(diffSpeed);
+  }, []);
+
+  const recordMistake = useCallback((severity = 1.0) => {
+    directorRef.current.recordMistake(severity);
+    breakCombo();
+  }, [breakCombo]);
+
   // Direct 3D Stage Juice Helpers
   const spawnFloatingText = useCallback(
     (
@@ -173,14 +223,22 @@ export function useGameEngine({
     []
   );
 
-  // Score handlers with automatic 3D Stage Juiciness (FOV kick, shockwave ring & milestone popup)
+  // Score handlers with automatic 3D Stage Juiciness (Style Rank D->SSS, Hit-Stop, Debris, Shockwave & Milestone)
   const trigger3DScoreJuice = useCallback((prevScore: number, nextScore: number, fx?: ScoreFxOptions) => {
     const delta = nextScore - prevScore;
     if (delta <= 0) return;
+
+    directorRef.current.recordSuccess(Math.min(2.5, Math.max(0.4, delta / 25)));
+
     const stage = ThreeStageController.getActiveStage();
     if (!stage) return;
 
-    stage.kickFov(Math.min(3.2, 0.7 + delta * 0.03));
+    // Feed unified Style Rank (D -> SSS) & Overdrive charge for ALL 41 games automatically
+    const styleGain = Math.min(180, Math.max(12, Math.round(delta * 1.45)));
+    const overdriveGain = Math.min(18, Math.max(2, Math.round(delta * 0.2)));
+    stage.registerStyleAction(styleGain, overdriveGain, fx?.styleAction);
+
+    stage.kickFov(Math.min(3.6, 0.7 + delta * 0.032));
 
     if (fx) {
       stage.spawnFloatingText(
@@ -195,9 +253,18 @@ export function useGameEngine({
 
     const crossedHundred = Math.floor(nextScore / 100) > Math.floor(prevScore / 100);
     if (delta >= 25 || crossedHundred) {
-      stage.triggerShockwave(fx?.x ?? 0, 0.08, fx?.z ?? 0, undefined, crossedHundred ? 7.2 : 5.0, 0.55);
-      stage.triggerTrauma(crossedHundred ? 0.22 : 0.12);
-      gamepadController.triggerHapticPulse('light');
+      const heavyImpact = crossedHundred || delta >= 60;
+      stage.triggerImpactJuice({
+        x: fx?.x ?? 0,
+        y: fx?.y ?? 0.3,
+        z: fx?.z ?? 0,
+        hitStopSec: heavyImpact ? 0.036 : 0,
+        trauma: crossedHundred ? 0.24 : 0.14,
+        chromatic: heavyImpact ? 0.42 : 0.18,
+        shockwaveRadius: crossedHundred ? 7.2 : 5.0,
+        debrisCount: heavyImpact ? 8 : 4,
+      });
+      gamepadController.triggerHapticPulse(heavyImpact ? 'heavy' : 'light');
       haptics.trigger(crossedHundred ? 'success' : 'light');
       if (crossedHundred) {
         gameFx.triggerImpact('milestone');
@@ -211,6 +278,15 @@ export function useGameEngine({
     }
   }, []);
 
+  const applyStageBonusMultiplier = useCallback((points: number, skip?: boolean): number => {
+    if (points <= 0 || skip) return points;
+    const stage = ThreeStageController.getActiveStage();
+    if (!stage) return points;
+    const mult = stage.getEffectiveScoreMultiplier();
+    if (mult <= 1.01) return points;
+    return Math.max(points, Math.round(points * mult));
+  }, []);
+
   const updateScore = useCallback((newScore: number, fx?: ScoreFxOptions) => {
     const prev = scoreRef.current;
     ctx.score.set(newScore);
@@ -219,11 +295,46 @@ export function useGameEngine({
 
   const addScore = useCallback((points: number, fx?: ScoreFxOptions) => {
     const prev = scoreRef.current;
-    ctx.score.add(points);
-    trigger3DScoreJuice(prev, prev + points, fx);
-  }, [ctx, trigger3DScoreJuice]);
+    const boosted = applyStageBonusMultiplier(points, fx?.skipDifficultyMultiplier);
+    ctx.score.add(boosted);
+    trigger3DScoreJuice(prev, prev + boosted, fx);
+  }, [ctx, applyStageBonusMultiplier, trigger3DScoreJuice]);
 
-  const incrementCombo = useCallback((basePoints: number, fx?: ScoreFxOptions) => {
+  const recordGraze = useCallback(
+    (
+      a: number = 0,
+      b: number | string = 1.2,
+      c: number = 0,
+      d: number = 15,
+      e?: number
+    ) => {
+      directorRef.current.recordGraze();
+      const isLabelSignature = typeof b === 'string';
+      const bonusPoints = isLabelSignature ? a : d;
+      const x = isLabelSignature ? c : a;
+      const y = isLabelSignature ? d : (typeof b === 'number' ? b : 1.2);
+      const z = isLabelSignature ? (e ?? 0) : c;
+      const customLabel = isLabelSignature ? b : undefined;
+
+      const prev = scoreRef.current;
+      const boosted = applyStageBonusMultiplier(bonusPoints);
+      ctx.score.add(boosted);
+      const stage = ThreeStageController.getActiveStage();
+      if (stage) {
+        stage.registerStyleAction(48, 8, customLabel ?? 'NEAR MISS GRAZE!');
+        stage.kickFov(2.2);
+        stage.triggerChromaticPulse(0.28);
+        stage.spawnFloatingText(customLabel ?? `GRAZE +${boosted}`, x, y, z, '#38bdf8', { scale: 1.1 });
+        stage.particles.burst(x, Math.max(0.3, y * 0.5), z, 8, 0x38bdf8, 5.2, 0.75, 4);
+      }
+      audioController.playSpatialSfx('combo', Math.max(-1, Math.min(1, x / 8)), 1.35);
+      haptics.trigger('light');
+      return prev + boosted;
+    },
+    [ctx, applyStageBonusMultiplier]
+  );
+
+  const incrementCombo = useCallback((basePoints = 0, fx?: ScoreFxOptions) => {
     const nextCombo = comboRef.current + 1;
     comboRef.current = nextCombo;
     setCombo(nextCombo);
@@ -234,9 +345,12 @@ export function useGameEngine({
     }
 
     const mult = nextCombo >= 20 ? 5 : nextCombo >= 10 ? 3 : nextCombo >= 5 ? 2 : nextCombo >= 3 ? 1.5 : 1;
-    const finalPoints = Math.max(1, Math.floor(basePoints * mult));
+    const baseFinal = basePoints > 0 ? Math.max(1, Math.floor(basePoints * mult)) : 0;
+    const finalPoints = baseFinal > 0 ? applyStageBonusMultiplier(baseFinal, fx?.skipDifficultyMultiplier) : 0;
     const prev = scoreRef.current;
-    ctx.score.add(finalPoints);
+    if (finalPoints > 0) {
+      ctx.score.add(finalPoints);
+    }
 
     audioController.playCombo(nextCombo);
     haptics.trigger(nextCombo >= 5 ? 'medium' : 'light');
@@ -251,22 +365,27 @@ export function useGameEngine({
       ...fx,
       text: label,
       color,
-      scale
+      scale,
+      styleAction: fx?.styleAction ?? (nextCombo >= 5 ? `COMBO FEVER x${nextCombo}!` : `COMBO x${nextCombo}`),
     });
 
+    if (nextCombo >= 8) {
+      audioController.syncIntensityFromGameplay(nextCombo, nextCombo >= 15);
+    }
     if (nextCombo >= 3) {
       gameFx.triggerImpact('combo');
     }
 
+    const comboExtendMs = Math.round(getResolvedHangarVisuals().modifiers.scoreMultiplierBonus * 5000);
     clearComboTimer();
     comboTimerRef.current = setTimeout(() => {
       comboRef.current = 0;
       setCombo(0);
       comboTimerRef.current = null;
-    }, 2800);
+    }, 3100 + comboExtendMs);
 
     return { combo: nextCombo, multiplier: mult, pointsAdded: finalPoints };
-  }, [ctx, trigger3DScoreJuice, clearComboTimer]);
+  }, [ctx, applyStageBonusMultiplier, trigger3DScoreJuice, clearComboTimer]);
 
   const setScore = useCallback((newScore: number, fx?: ScoreFxOptions) => {
     const prev = scoreRef.current;
@@ -289,11 +408,11 @@ export function useGameEngine({
 
   const triggerGameOver = useCallback((finalScore?: number) => {
     clearComboTimer();
+    inputBufferRef.current.clear();
+    coyoteTimerRef.current.clear();
     const stage = ThreeStageController.getActiveStage();
     if (stage) {
-      stage.triggerSlowMo(0.28, 0.42);
-      stage.triggerTrauma(0.48);
-      stage.triggerShockwave(0, 0.1, 0, 0xf43f5e, 7.5, 0.65);
+      stage.triggerFinisherSlowMo(0, 0.5, 0, 0xf43f5e);
     }
     gameFx.triggerImpact('damage');
     gamepadController.triggerHapticPulse('heavy');
@@ -325,6 +444,10 @@ export function useGameEngine({
       animFrameRef.current = null;
     }
     clearComboTimer();
+    inputBufferRef.current.clear();
+    coyoteTimerRef.current.clear();
+    directorRef.current.reset();
+    ThreeStageController.getActiveStage()?.resetStyleRank();
     comboRef.current = 0;
     maxComboRef.current = 0;
     setCombo(0);
@@ -344,6 +467,10 @@ export function useGameEngine({
       animFrameRef.current = null;
     }
     clearComboTimer();
+    inputBufferRef.current.clear();
+    coyoteTimerRef.current.clear();
+    directorRef.current.reset();
+    ThreeStageController.getActiveStage()?.resetStyleRank();
     comboRef.current = 0;
     maxComboRef.current = 0;
     setCombo(0);
@@ -364,6 +491,18 @@ export function useGameEngine({
     return ctx.viewport.setupCanvas(canvas, w, h, maxDpr);
   }, [ctx, maxDpr]);
 
+  const subscribeActiveSkill = useCallback((handler: (event: ActiveSkillTriggerEvent) => void) => {
+    return activeSkillBus.subscribe(handler);
+  }, []);
+
+  const triggerActiveSkill = useCallback((): boolean => {
+    const stage = ThreeStageController.getActiveStage();
+    if (!stage) return false;
+    return stage.activateOverdrive();
+  }, []);
+
+  const hangarVisuals = useMemo(() => getResolvedHangarVisuals(), [gameId]);
+
   return {
     gameState,
     setGameState,
@@ -380,8 +519,22 @@ export function useGameEngine({
     maxComboRef,
     incrementCombo,
     breakCombo,
+    inputBuffer: inputBufferRef.current,
+    coyoteTimer: coyoteTimerRef.current,
+    director: directorRef.current,
+    bufferAction,
+    consumeBuffered,
+    refreshCoyote,
+    consumeCoyote,
+    isCoyoteActive,
+    getAdaptivePace,
+    recordGraze,
+    recordMistake,
     spawnFloatingText,
     triggerHitFlash,
+    subscribeActiveSkill,
+    triggerActiveSkill,
+    hangarVisuals,
     pauseGame,
     resumeGame,
     togglePause,
@@ -398,3 +551,4 @@ export function useGameEngine({
     ctx
   };
 }
+

@@ -10,8 +10,13 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  LaserBeamPool3D
+  LaserBeamPool3D,
+  triggerMeshHitFlash
 } from '../../utils/threeStage';
+import {
+  buildContactShadowPlane3D,
+  buildCyberDrone3D
+} from '../../utils/proceduralModels3D';
 import { Shield, Cpu, Zap, PlusCircle } from 'lucide-react';
 
 interface TurretSlot3D {
@@ -36,14 +41,15 @@ interface InvaderDrone3D {
 
 function buildTurretPad3D(): { group: THREE.Group; head: THREE.Group } {
   const group = new THREE.Group();
-  const baseMat = new THREE.MeshStandardMaterial({
+  const baseMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e293b,
-    metalness: 0.8,
-    roughness: 0.3
+    metalness: 0.82,
+    roughness: 0.25,
+    clearcoat: 0.75
   });
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 0.25, 8), baseMat);
   pad.position.y = 0.125;
-  group.add(pad);
+  group.add(buildContactShadowPlane3D(1.65, 1.65, 0.45), pad);
 
   const head = new THREE.Group();
   head.position.y = 0.35;
@@ -57,15 +63,17 @@ function populateTurretHead(head: THREE.Group, level: number): void {
   if (level <= 0) return;
 
   const color = level === 1 ? 0x38bdf8 : level === 2 ? 0xa855f7 : 0xf59e0b;
-  const turretMat = new THREE.MeshStandardMaterial({
+  const turretMat = new THREE.MeshPhysicalMaterial({
     color,
-    metalness: 0.75,
-    roughness: 0.22
+    metalness: 0.8,
+    roughness: 0.18,
+    clearcoat: 0.92
   });
-  const barrelMat = new THREE.MeshStandardMaterial({
+  const barrelMat = new THREE.MeshPhysicalMaterial({
     color: 0xe2e8f0,
-    metalness: 0.9,
-    roughness: 0.18
+    metalness: 0.92,
+    roughness: 0.16,
+    clearcoat: 0.8
   });
 
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), turretMat);
@@ -101,7 +109,9 @@ export default function OrbitalDefenseGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'orbital-defense',
     onGameOver,
@@ -224,26 +234,28 @@ export default function OrbitalDefenseGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build Central Planetary Reactor Core (6 parts)
+    // Build Central Planetary Reactor Core (composite PBR)
     const reactorGroup = new THREE.Group();
     const coreSphere = new THREE.Mesh(
       new THREE.IcosahedronGeometry(1.15, 1),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
-        emissiveIntensity: 0.85,
-        roughness: 0.2
+        emissiveIntensity: 0.95,
+        roughness: 0.15,
+        metalness: 0.55,
+        clearcoat: 1.0
       })
     );
     coreSphere.position.y = 1.25;
     const gyroRing1 = new THREE.Mesh(
       new THREE.TorusGeometry(1.65, 0.08, 8, 28),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 })
+      new THREE.MeshPhysicalMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.16, clearcoat: 0.85 })
     );
     gyroRing1.position.y = 1.25;
     const gyroRing2 = gyroRing1.clone();
     gyroRing2.rotation.x = Math.PI / 2;
-    reactorGroup.add(coreSphere, gyroRing1, gyroRing2);
+    reactorGroup.add(buildContactShadowPlane3D(3.2, 3.2, 0.52), coreSphere, gyroRing1, gyroRing2);
     stage.scene.add(reactorGroup);
 
     // Build 6 Orbital Turret Pads around radius 3.8
@@ -261,18 +273,9 @@ export default function OrbitalDefenseGame({
     }
     slotsRef.current = builtSlots;
 
-    const droneMat = new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xe11d48,
-      emissiveIntensity: 0.7
-    });
-    const droneGeo = new THREE.OctahedronGeometry(0.48, 0);
     const dronePool = new ObjectPool<InvaderDrone3D>(
       () => {
-        const g = new THREE.Group();
-        const hull = new THREE.Mesh(droneGeo, droneMat);
-        hull.position.y = 0.7;
-        g.add(hull);
+        const g = buildCyberDrone3D(0xf43f5e, 0xfef08a, 0.85).group;
         g.visible = false;
         stage.scene.add(g);
         return { mesh: g, angle: 0, radius: 11.5, hp: 2, maxHp: 2, speed: 1.55, isElite: false };
@@ -322,13 +325,14 @@ export default function OrbitalDefenseGame({
 
       if (gameStateRef.current !== 'playing') return;
 
+      director.tick(dt);
       const ds = defenseStateRef.current;
       const activeDrones = dronePool.getActiveItems();
 
       // Spawn spiralling invader drones (every 5th in wave 2+ is an Elite Dreadnought!)
       ds.spawnTimer -= dt;
       if (ds.spawnTimer <= 0) {
-        ds.spawnTimer = Math.max(0.45, 1.35 - ds.wave * 0.08);
+        ds.spawnTimer = director.getSpawnInterval(Math.max(0.45, 1.35 - ds.wave * 0.08), 0.36);
         spawnedCounter += 1;
         const isElite = ds.wave >= 2 && spawnedCounter % 5 === 0;
         const angle = Math.random() * Math.PI * 2;
@@ -347,39 +351,40 @@ export default function OrbitalDefenseGame({
         d.mesh.visible = true;
       }
 
-      // Turrets track and fire glowing 3D orbital lasers at nearest drone
+      // Smart Turret AI: prioritize highest-threat drone closest to reactor core within firing range
       for (const slot of slotsRef.current) {
         if (slot.level <= 0) continue;
         slot.cooldown -= dt;
 
-        let nearest: InvaderDrone3D | null = null;
-        let minDist = Infinity;
+        let target: InvaderDrone3D | null = null;
+        let lowestCoreRadius = Infinity;
         for (const d of activeDrones) {
           const dx = d.mesh.position.x - slot.x;
           const dz = d.mesh.position.z - slot.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < minDist) {
-            minDist = dist;
-            nearest = d;
+          const distToTurret = Math.hypot(dx, dz);
+          if (distToTurret < 9.8 && d.radius < lowestCoreRadius) {
+            lowestCoreRadius = d.radius;
+            target = d;
           }
         }
 
-        if (nearest && minDist < 9.5) {
-          slot.head.lookAt(nearest.mesh.position.x, 0.35, nearest.mesh.position.z);
+        if (target) {
+          slot.head.lookAt(target.mesh.position.x, 0.35, target.mesh.position.z);
           if (slot.cooldown <= 0) {
             slot.cooldown = Math.max(0.22, 0.65 - slot.level * 0.14);
-            nearest.hp -= slot.level;
+            target.hp -= slot.level;
+            triggerMeshHitFlash(target.mesh, 0.07, 0xffffff);
             const beamColor = slot.level === 3 ? 0xf59e0b : slot.level === 2 ? 0xa855f7 : 0x38bdf8;
             laserBeams.fire(
               [slot.x, 0.48, slot.z],
-              [nearest.mesh.position.x, 0.7, nearest.mesh.position.z],
+              [target.mesh.position.x, 0.7, target.mesh.position.z],
               beamColor,
               0.12
             );
             stage.particles.burst(
-              nearest.mesh.position.x,
+              target.mesh.position.x,
               0.7,
-              nearest.mesh.position.z,
+              target.mesh.position.z,
               6,
               beamColor,
               4.5
@@ -460,6 +465,7 @@ export default function OrbitalDefenseGame({
 
         if (d.radius < 1.45) {
           dronePool.release(i);
+          recordMistake();
           ds.coreHp = Math.max(0, ds.coreHp - 20);
           setCoreHp(ds.coreHp);
           stage.particles.burst(0, 1.2, 0, 30, 0xef4444, 9);
@@ -491,13 +497,13 @@ export default function OrbitalDefenseGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[260px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-sky-500/20">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-sky-400">
             <Cpu className="w-3.5 h-3.5" /> WAVE {wave}

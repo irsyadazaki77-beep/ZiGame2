@@ -8,7 +8,8 @@ import { ThreeDockOverlay } from '../gameplay/ThreeDockOverlay';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Bomb, Flag, ShieldCheck, Zap } from 'lucide-react';
 
@@ -139,7 +140,7 @@ export default function CyberMinesGame({
     setQuality(stage.getQualityLevel());
 
     const step = 1.15;
-    const tileGeo = new THREE.BoxGeometry(1.02, 0.36, 1.02);
+    const tileGeo = createRoundedBoxGeometry(1.02, 0.36, 1.02, 0.06, 2);
     const flagGeo = new THREE.ConeGeometry(0.24, 0.65, 6);
     const flagMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
@@ -346,6 +347,17 @@ export default function CyberMinesGame({
     container.addEventListener('pointerdown', onPointerDown);
     container.addEventListener('contextmenu', onContextMenu);
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const hiddenSafe = grid.flat().filter((c) => !c.isMine && !c.revealed && !c.flagged);
+      const picks = hiddenSafe.slice(0, 3);
+      for (const cell of picks) {
+        revealCell(cell);
+      }
+      addScore(100);
+      stage.spawnFloatingText('SONAR SWEEP +100!', 0, 1.65, 0, '#f59e0b', { scale: 1.25 });
+    });
+
     stage.startLoop(() => {});
 
     return () => {
@@ -361,7 +373,7 @@ export default function CyberMinesGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-amber-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-amber-400">
             <ShieldCheck className="w-3.5 h-3.5" /> PETAK AMAN: {safeRemaining}

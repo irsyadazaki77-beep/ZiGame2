@@ -12,6 +12,7 @@ class RetroAudio {
   private hasUserGesture: boolean = false;
   private pendingBgm: boolean = false;
   private masterGain: GainNode | null = null;
+  private bgmFilter: BiquadFilterNode | null = null;
   private activeNodes: Set<AudioNode> = new Set();
   private listeners: Set<() => void> = new Set();
 
@@ -51,6 +52,14 @@ class RetroAudio {
         if (savedTrack && BGM_TRACKS[savedTrack]) {
           this.bgmTrack = savedTrack;
         }
+        const savedSpatial = localStorage.getItem('zigame_spatial_audio');
+        if (savedSpatial !== null) {
+          this.spatialAudioEnabled = savedSpatial === 'true';
+        }
+        const savedAnnouncer = localStorage.getItem('zigame_announcer_enabled');
+        if (savedAnnouncer !== null) {
+          this.announcerEnabled = savedAnnouncer === 'true';
+        }
       } catch {
         // Quietly ignore storage access restrictions
       }
@@ -82,10 +91,16 @@ class RetroAudio {
     }
   }
 
+  private isContextSuspendedOrInterrupted(): boolean {
+    if (!this.ctx) return false;
+    const st = this.ctx.state as string;
+    return st === 'suspended' || st === 'interrupted';
+  }
+
   public unlockAudio() {
     this.hasUserGesture = true;
     this.initContext();
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.isContextSuspendedOrInterrupted()) {
       this.ctx.resume().catch(() => {});
       try {
         // Play an instantaneous silent buffer to prime iOS WebKit audio engine
@@ -104,19 +119,29 @@ class RetroAudio {
 
   public setupMobileAutoUnlock() {
     if (typeof window === 'undefined') return;
-    const unlock = () => {
-      this.unlockAudio();
-      const events = ['touchstart', 'touchend', 'mousedown', 'pointerdown', 'keydown'];
-      events.forEach((evt) => {
-        window.removeEventListener(evt, unlock, true);
-        document.removeEventListener(evt, unlock, true);
-      });
+    const handleGesture = () => {
+      if (!this.hasUserGesture || this.isContextSuspendedOrInterrupted()) {
+        this.unlockAudio();
+      }
     };
-    const events = ['touchstart', 'touchend', 'mousedown', 'pointerdown', 'keydown'];
+    // Keep passive listeners active so iOS Safari recovers audio even after phone call / lock screen interruption
+    const events = ['touchstart', 'touchend', 'pointerdown', 'keydown'];
     events.forEach((evt) => {
-      window.addEventListener(evt, unlock, { capture: true, passive: true });
-      document.addEventListener(evt, unlock, { capture: true, passive: true });
+      window.addEventListener(evt, handleGesture, { capture: true, passive: true });
     });
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden) {
+          if (this.ctx.state === 'running') {
+            this.ctx.suspend().catch(() => {});
+          }
+        } else if (this.hasUserGesture && !this.isMuted && this.isContextSuspendedOrInterrupted()) {
+          this.ctx.resume().catch(() => {});
+        }
+      });
+    }
   }
 
   private initContext() {
@@ -128,18 +153,27 @@ class RetroAudio {
         this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.masterVolume, this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
 
-        if (typeof document !== 'undefined') {
-          document.addEventListener('visibilitychange', () => {
-            if (document.hidden && this.ctx && this.ctx.state === 'running') {
-              this.ctx.suspend().catch(() => {});
-            } else if (!document.hidden && this.hasUserGesture && this.ctx && this.ctx.state === 'suspended' && !this.isMuted) {
-              this.ctx.resume().catch(() => {});
-            }
-          });
-        }
+        this.bgmFilter = this.ctx.createBiquadFilter();
+        this.bgmFilter.type = 'lowpass';
+        this.bgmFilter.frequency.setValueAtTime(14000, this.ctx.currentTime);
+        this.bgmFilter.Q.setValueAtTime(0.8, this.ctx.currentTime);
+        this.bgmFilter.connect(this.masterGain);
+
+        // Recover automatically when iOS Safari transitions to 'interrupted'
+        this.ctx.onstatechange = () => {
+          if (
+            this.ctx &&
+            !document.hidden &&
+            this.hasUserGesture &&
+            !this.isMuted &&
+            this.isContextSuspendedOrInterrupted()
+          ) {
+            this.ctx.resume().catch(() => {});
+          }
+        };
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended' && this.hasUserGesture) {
+    if (this.ctx && this.isContextSuspendedOrInterrupted() && this.hasUserGesture) {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -800,15 +834,17 @@ class RetroAudio {
         osc.frequency.setValueAtTime(freq, startTime);
 
         filter.type = 'lowpass';
-        const sweepCutoff = track.filterCutoffHz + Math.sin(this.bgmStep * 0.5) * 350;
-        filter.frequency.setValueAtTime(Math.max(400, sweepCutoff), startTime);
+        const intensityBoost = this.bgmIntensity === 'critical' ? 1.75 : this.bgmIntensity === 'high' ? 1.32 : 1.0;
+        const sweepCutoff = track.filterCutoffHz * intensityBoost + Math.sin(this.bgmStep * 0.5) * 420;
+        filter.frequency.setValueAtTime(Math.max(400, Math.min(7200, sweepCutoff)), startTime);
+        filter.Q.setValueAtTime(this.bgmIntensity === 'critical' ? 4.2 : 1.6, startTime);
 
         gain.gain.setValueAtTime(0.028 * this.musicVolume, startTime);
         gain.gain.exponentialRampToValueAtTime(0.001, stopTime);
 
         osc.connect(filter);
         filter.connect(gain);
-        gain.connect(this.masterGain || this.ctx.destination);
+        gain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
 
         const nodeItem = { osc, gain };
         this.bgmActiveNodes.add(nodeItem);
@@ -845,7 +881,7 @@ class RetroAudio {
           bassGain.gain.exponentialRampToValueAtTime(0.001, bassStop);
 
           bassOsc.connect(bassGain);
-          bassGain.connect(this.masterGain || this.ctx.destination);
+          bassGain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
 
           const bassItem = { osc: bassOsc, gain: bassGain };
           this.bgmActiveNodes.add(bassItem);
@@ -864,6 +900,118 @@ class RetroAudio {
 
           bassOsc.start(startTime);
           bassOsc.stop(bassStop);
+        }
+
+        // 2b. Atmospheric Harmonic Pad Swell on bar downbeat (gives studio warmth)
+        if (this.bgmStep % 8 === 0 && track.bassNotes.length > 0) {
+          const padOsc = this.ctx.createOscillator();
+          const padGain = this.ctx.createGain();
+          const padFreq = track.bassNotes[Math.floor(this.bgmStep / 8) % track.bassNotes.length] * 3;
+          padOsc.type = 'sine';
+          padOsc.frequency.setValueAtTime(padFreq, startTime);
+          const padStop = startTime + Math.max(0.45, noteDuration * 6.5);
+          padGain.gain.setValueAtTime(0.001, startTime);
+          padGain.gain.linearRampToValueAtTime(0.014 * this.musicVolume, startTime + noteDuration * 1.5);
+          padGain.gain.exponentialRampToValueAtTime(0.0008, padStop);
+          padOsc.connect(padGain);
+          padGain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
+          const padItem = { osc: padOsc, gain: padGain };
+          this.bgmActiveNodes.add(padItem);
+          this.activeNodes.add(padOsc);
+          this.activeNodes.add(padGain);
+          padOsc.onended = () => {
+            try {
+              padOsc.disconnect();
+              padGain.disconnect();
+            } catch {}
+            this.activeNodes.delete(padOsc);
+            this.activeNodes.delete(padGain);
+            this.bgmActiveNodes.delete(padItem);
+          };
+          padOsc.start(startTime);
+          padOsc.stop(padStop);
+        }
+
+        // 3. Adaptive Percussion Stem (Kick on beats 0/4 + Metallic Hi-Hat on off-beats when High or Critical)
+        if (this.bgmIntensity === 'high' || this.bgmIntensity === 'critical') {
+          const stepInBar = this.bgmStep % 8;
+          if (stepInBar === 0 || stepInBar === 4 || (this.bgmIntensity === 'critical' && stepInBar === 6)) {
+            const kickOsc = this.ctx.createOscillator();
+            const kickGain = this.ctx.createGain();
+            kickOsc.type = 'sine';
+            kickOsc.frequency.setValueAtTime(138, startTime);
+            kickOsc.frequency.exponentialRampToValueAtTime(42, startTime + 0.09);
+            kickGain.gain.setValueAtTime(0.055 * this.musicVolume, startTime);
+            kickGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.11);
+            kickOsc.connect(kickGain);
+            kickGain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
+            const kickItem = { osc: kickOsc, gain: kickGain };
+            this.bgmActiveNodes.add(kickItem);
+            this.activeNodes.add(kickOsc);
+            this.activeNodes.add(kickGain);
+            kickOsc.onended = () => {
+              try {
+                kickOsc.disconnect();
+                kickGain.disconnect();
+              } catch {}
+              this.activeNodes.delete(kickOsc);
+              this.activeNodes.delete(kickGain);
+              this.bgmActiveNodes.delete(kickItem);
+            };
+            kickOsc.start(startTime);
+            kickOsc.stop(startTime + 0.12);
+          } else if (stepInBar % 2 === 1) {
+            const hatOsc = this.ctx.createOscillator();
+            const hatGain = this.ctx.createGain();
+            hatOsc.type = 'square';
+            hatOsc.frequency.setValueAtTime(this.bgmIntensity === 'critical' ? 6800 : 5400, startTime);
+            hatGain.gain.setValueAtTime(0.008 * this.musicVolume, startTime);
+            hatGain.gain.exponentialRampToValueAtTime(0.0005, startTime + 0.032);
+            hatOsc.connect(hatGain);
+            hatGain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
+            const hatItem = { osc: hatOsc, gain: hatGain };
+            this.bgmActiveNodes.add(hatItem);
+            this.activeNodes.add(hatOsc);
+            this.activeNodes.add(hatGain);
+            hatOsc.onended = () => {
+              try {
+                hatOsc.disconnect();
+                hatGain.disconnect();
+              } catch {}
+              this.activeNodes.delete(hatOsc);
+              this.activeNodes.delete(hatGain);
+              this.bgmActiveNodes.delete(hatItem);
+            };
+            hatOsc.start(startTime);
+            hatOsc.stop(startTime + 0.036);
+          }
+        }
+
+        // 4. Critical / Fever Shimmer Stem (+1 Octave Arpeggio Harmony)
+        if (this.bgmIntensity === 'critical' && this.bgmStep % 2 === 1) {
+          const shimOsc = this.ctx.createOscillator();
+          const shimGain = this.ctx.createGain();
+          shimOsc.type = 'triangle';
+          shimOsc.frequency.setValueAtTime(freq * 2, startTime);
+          shimGain.gain.setValueAtTime(0.018 * this.musicVolume, startTime);
+          shimGain.gain.exponentialRampToValueAtTime(0.0008, startTime + Math.max(0.06, noteDuration * 0.6));
+          shimOsc.connect(shimGain);
+          shimGain.connect(this.bgmFilter || this.masterGain || this.ctx.destination);
+          const shimItem = { osc: shimOsc, gain: shimGain };
+          this.bgmActiveNodes.add(shimItem);
+          this.activeNodes.add(shimOsc);
+          this.activeNodes.add(shimGain);
+          shimOsc.onended = () => {
+            try {
+              shimOsc.disconnect();
+              shimGain.disconnect();
+            } catch {}
+            this.activeNodes.delete(shimOsc);
+            this.activeNodes.delete(shimGain);
+            this.bgmActiveNodes.delete(shimItem);
+          };
+          shimOsc.start(startTime);
+          shimOsc.stop(startTime + Math.max(0.065, noteDuration * 0.65));
         }
       } catch {}
 
@@ -1045,6 +1193,232 @@ class RetroAudio {
       osc.start(now);
       osc.stop(now + dur + 0.01);
     } catch {}
+  }
+
+  /**
+   * 3D world-space positional SFX helper mapping world (x, z) coordinates to stereo pan + distance gain.
+   */
+  public playSpatial3DSfx(
+    kind:
+      | 'hit'
+      | 'laser'
+      | 'explosion'
+      | 'powerup'
+      | 'combo'
+      | 'capture'
+      | 'score'
+      | 'bounce'
+      | 'click'
+      | 'jump',
+    worldX = 0,
+    worldZ = 0,
+    pitchScale = 1.0
+  ): void {
+    const pan = Math.max(-0.95, Math.min(0.95, worldX / 11));
+    const distAttenuation = Math.max(0.75, Math.min(1.18, 1.05 - Math.abs(worldZ) * 0.008));
+    this.playSpatialSfx(kind, pan, pitchScale * distAttenuation);
+  }
+
+  // ZIGAME 4.0 Arcade Voice Announcer
+  private announcerEnabled: boolean = true;
+  private lastAnnounceAt: number = 0;
+
+  public isAnnouncerEnabled(): boolean {
+    return this.announcerEnabled;
+  }
+
+  public setAnnouncerEnabled(enabled: boolean): void {
+    this.announcerEnabled = enabled;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('zigame_announcer_enabled', String(enabled));
+      } catch {}
+    }
+    this.notify();
+  }
+
+  public getActiveBgmStemCount(): number {
+    if (!this.isBgmPlaying) return 0;
+    if (this.bgmIntensity === 'critical') return 4;
+    if (this.bgmIntensity === 'high') return 3;
+    return 2;
+  }
+
+  public announce(
+    callout:
+      | 'round-start'
+      | 'double-combo'
+      | 'mega-combo'
+      | 'overdrive-ready'
+      | 'style-s'
+      | 'new-lead'
+      | 'new-record'
+      | 'victory'
+      | 'boss-phase'
+      | 'party-joined',
+    customText?: string
+  ): void {
+    if (this.isMuted || !this.announcerEnabled || this.masterVolume <= 0 || this.sfxVolume <= 0) return;
+
+    const nowMs = Date.now();
+    if (!customText && nowMs - this.lastAnnounceAt < 1650) return;
+    this.lastAnnounceAt = nowMs;
+
+    const phrases: Record<typeof callout, string> = {
+      'round-start': 'Arena ready. Fight!',
+      'double-combo': 'Double combo!',
+      'mega-combo': 'Unstoppable combo!',
+      'overdrive-ready': 'Overdrive ready!',
+      'style-s': 'Rank S! Stylish!',
+      'new-lead': 'New leader!',
+      'new-record': 'New high score!',
+      victory: 'Victory!',
+      'boss-phase': 'Warning! Boss phase shifting!',
+      'party-joined': 'Challenger joined the party!',
+    };
+    const spokenText = customText || phrases[callout];
+
+    // Broadcast radio stinger chime via Web Audio
+    if (this.hasUserGesture) {
+      this.playSpatialSfx(callout === 'victory' || callout === 'new-record' ? 'powerup' : 'combo', 0, 1.15);
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(spokenText);
+        utter.lang = 'en-US';
+        utter.rate = callout === 'boss-phase' ? 0.96 : 1.12;
+        utter.pitch = callout === 'boss-phase' ? 0.82 : 1.08;
+        utter.volume = Math.max(0, Math.min(1, this.masterVolume * this.sfxVolume));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Fallback radio chime already played cleanly
+      }
+    }
+  }
+
+  /**
+   * Smoothly sweeps the BGM low-pass filter down and back up during Chrono Slow-Mo or cinematic impacts.
+   */
+  public triggerSlowMoFilterSweep(durationSec = 3.5, minCutoffHz = 440): void {
+    if (this.isMuted || !this.ctx || !this.bgmFilter) return;
+    try {
+      const now = this.ctx.currentTime;
+      const clampedDur = Math.max(0.35, Math.min(8, durationSec));
+      this.bgmFilter.frequency.cancelScheduledValues(now);
+      this.bgmFilter.frequency.setValueAtTime(this.bgmFilter.frequency.value || 14000, now);
+      this.bgmFilter.frequency.exponentialRampToValueAtTime(Math.max(180, minCutoffHz), now + 0.14);
+      this.bgmFilter.frequency.setValueAtTime(Math.max(180, minCutoffHz), now + clampedDur * 0.72);
+      this.bgmFilter.frequency.exponentialRampToValueAtTime(14000, now + clampedDur);
+    } catch {}
+  }
+
+  /**
+   * Signature cinematic sound design for Hangar Chassis Active Skills (EMP, Chrono, Aegis).
+   */
+  public playSkillActivation(skillId: 'emp' | 'chrono' | 'aegis'): void {
+    if (this.isMuted || this.sfxVolume <= 0 || this.masterVolume <= 0 || !this.hasUserGesture) return;
+    this.initContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const dest = this.masterGain || this.ctx.destination;
+    const vol = Math.max(0.01, 0.16 * this.sfxVolume);
+
+    try {
+      if (skillId === 'emp') {
+        // Sub-bass shockwave drop + plasma sweep
+        const sub = this.ctx.createOscillator();
+        const subG = this.ctx.createGain();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(125, now);
+        sub.frequency.exponentialRampToValueAtTime(30, now + 0.42);
+        subG.gain.setValueAtTime(vol * 1.15, now);
+        subG.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+        sub.connect(subG);
+        subG.connect(dest);
+        this.trackNode(sub, subG);
+        sub.start(now);
+        sub.stop(now + 0.48);
+
+        const zap = this.ctx.createOscillator();
+        const zapG = this.ctx.createGain();
+        zap.type = 'sawtooth';
+        zap.frequency.setValueAtTime(980, now);
+        zap.frequency.exponentialRampToValueAtTime(140, now + 0.34);
+        zapG.gain.setValueAtTime(vol * 0.42, now);
+        zapG.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        zap.connect(zapG);
+        zapG.connect(dest);
+        this.trackNode(zap, zapG);
+        zap.start(now);
+        zap.stop(now + 0.38);
+      } else if (skillId === 'chrono') {
+        // Time-warp crystalline deceleration + BGM low-pass sweep
+        this.triggerSlowMoFilterSweep(4.8, 420);
+        const warp = this.ctx.createOscillator();
+        const warpG = this.ctx.createGain();
+        warp.type = 'triangle';
+        warp.frequency.setValueAtTime(740, now);
+        warp.frequency.exponentialRampToValueAtTime(110, now + 0.52);
+        warpG.gain.setValueAtTime(vol * 0.8, now);
+        warpG.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+        warp.connect(warpG);
+        warpG.connect(dest);
+        this.trackNode(warp, warpG);
+        warp.start(now);
+        warp.stop(now + 0.58);
+      } else {
+        // Aegis rising metallic triad chime
+        const freqs = [329.63, 493.88, 659.25];
+        freqs.forEach((f, idx) => {
+          if (!this.ctx) return;
+          const o = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          o.type = idx === 0 ? 'triangle' : 'sine';
+          const t0 = now + idx * 0.045;
+          o.frequency.setValueAtTime(f, t0);
+          o.frequency.exponentialRampToValueAtTime(f * 1.03, t0 + 0.38);
+          g.gain.setValueAtTime(vol * 0.45, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
+          o.connect(g);
+          g.connect(dest);
+          this.trackNode(o, g);
+          o.start(t0);
+          o.stop(t0 + 0.44);
+        });
+      }
+    } catch {}
+  }
+
+  /**
+   * Tactical dual-tone alert for Live Multiplayer Arena Surge (outgoing or incoming).
+   */
+  public playArenaSurge(incoming = false): void {
+    if (this.isMuted || this.sfxVolume <= 0 || this.masterVolume <= 0 || !this.hasUserGesture) return;
+    this.initContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const dest = this.masterGain || this.ctx.destination;
+    const vol = Math.max(0.01, 0.11 * this.sfxVolume);
+    const notes = incoming ? [520, 390] : [440, 660];
+    notes.forEach((freq, i) => {
+      if (!this.ctx) return;
+      try {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = incoming ? 'sawtooth' : 'triangle';
+        const t = now + i * 0.08;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(vol, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(gain);
+        gain.connect(dest);
+        this.trackNode(osc, gain);
+        osc.start(t);
+        osc.stop(t + 0.16);
+      } catch {}
+    });
   }
 
   startBGM() {

@@ -47,7 +47,9 @@ export default function HexDominionGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'hex-dominion',
     onGameOver,
@@ -69,18 +71,19 @@ export default function HexDominionGame({
   const resetBoardRef = useRef<() => void>(() => {});
 
   const syncTileVisuals = useCallback((tile: HexTile3D) => {
-    const mat = tile.baseMesh.material as THREE.MeshStandardMaterial;
+    const mat = tile.baseMesh.material as THREE.MeshPhysicalMaterial;
     mat.color.setHex(OWNER_COLORS[tile.owner]);
     mat.emissive.setHex(tile.owner === 'neutral' ? 0x0f172a : OWNER_COLORS[tile.owner]);
-    mat.emissiveIntensity = tile.owner === 'neutral' ? 0.15 : 0.55;
+    mat.emissiveIntensity = tile.owner === 'neutral' ? 0.15 : 0.58;
 
     const heightScale = tile.owner === 'neutral' ? 1 : 1 + Math.min(1.6, (tile.power - 1) * 0.28);
     tile.baseMesh.scale.y = heightScale;
     tile.baseMesh.position.y = 0.28 * heightScale;
 
     tile.unitMesh.visible = tile.owner !== 'neutral';
-    const uMat = tile.unitMesh.material as THREE.MeshStandardMaterial;
+    const uMat = tile.unitMesh.material as THREE.MeshPhysicalMaterial;
     uMat.color.setHex(tile.owner === 'player' ? 0x38bdf8 : 0xfb7185);
+    uMat.emissive.setHex(tile.owner === 'player' ? 0x0284c7 : 0xe11d48);
     const scale = 0.65 + Math.min(1.2, tile.power * 0.18);
     tile.unitMesh.scale.set(scale, scale, scale);
   }, []);
@@ -97,17 +100,21 @@ export default function HexDominionGame({
       // Player action: Reinforce owned tile or capture adjacent neutral/enemy tile
       if (targetTile.owner === 'player') {
         targetTile.power += 2;
-        addScore(20);
-        stage?.spawnFloatingText('FORTIFY +20', targetTile.x, 1.45, targetTile.z, '#38bdf8', { scale: 1.0 });
+        const snap = stage?.registerStyleAction(65, 12, 'HEX FORTIFIED');
+        const earned = Math.round(20 * (snap?.multiplier ?? 1));
+        addScore(earned);
+        stage?.spawnFloatingText(`FORTIFY +${earned}`, targetTile.x, 1.45, targetTile.z, '#38bdf8', { scale: 1.0 });
         stage?.triggerShockwave(targetTile.x, 0.08, targetTile.z, 0x38bdf8, 2.4, 0.36);
         stage?.triggerChromaticPulse(0.24);
         audioController.playSpatialSfx('powerup', pan, 1.08);
       } else {
         targetTile.owner = 'player';
         targetTile.power = Math.max(2, targetTile.power);
-        addScore(wasEnemy ? 65 : 45);
+        const snap = stage?.registerStyleAction(wasEnemy ? 135 : 90, wasEnemy ? 22 : 14, wasEnemy ? 'HEX CONQUERED' : 'SECTOR CLAIMED');
+        const earned = Math.round((wasEnemy ? 65 : 45) * (snap?.multiplier ?? 1));
+        addScore(earned);
         stage?.spawnFloatingText(
-          wasEnemy ? 'CONQUERED +65!' : 'CAPTURED +45!',
+          wasEnemy ? `CONQUERED +${earned}!` : `CAPTURED +${earned}!`,
           targetTile.x,
           1.55,
           targetTile.z,
@@ -124,7 +131,8 @@ export default function HexDominionGame({
             trauma: 0.42,
             chromatic: 0.62,
             fovKick: 3,
-            shockwaveRadius: 3.6
+            shockwaveRadius: 3.6,
+            debrisCount: 12
           });
           audioController.playSpatialSfx('capture', pan, 1.05);
         } else {
@@ -135,13 +143,37 @@ export default function HexDominionGame({
       syncTileVisuals(targetTile);
       stage?.particles.burst(targetTile.x, 0.85, targetTile.z, 22, 0x6366f1, 6.8);
 
-      // AI Counter-Move
+      // Tactical AI Counter-Move scaled by adaptive director skill
       const aiCandidates = tiles.filter((t) => t.owner !== 'ai');
       if (aiCandidates.length > 0) {
-        const aiPick = aiCandidates[Math.floor(Math.random() * aiCandidates.length)];
+        const aiOwned = tiles.filter((t) => t.owner === 'ai');
+        const isAdjacentToAi = (cand: HexTile3D) =>
+          aiOwned.some((a) => {
+            const dq = Math.abs(a.q - cand.q);
+            const dr = Math.abs(a.r - cand.r);
+            const ds = Math.abs((-a.q - a.r) - (-cand.q - cand.r));
+            return Math.max(dq, dr, ds) === 1;
+          });
+
+        let aiPick: HexTile3D;
+        if (Math.random() < 0.35 + director.getAiSkillLevel(2) * 0.55) {
+          // Smart frontier choice: prefer adjacent neutral or weakly fortified player hex
+          const frontier = aiCandidates.filter(isAdjacentToAi);
+          const pool = frontier.length > 0 ? frontier : aiCandidates;
+          pool.sort((a, b) => {
+            const scoreA = (a.owner === 'player' ? (a.power <= 2 ? 3 : 1) : 2) - a.power * 0.25;
+            const scoreB = (b.owner === 'player' ? (b.power <= 2 ? 3 : 1) : 2) - b.power * 0.25;
+            return scoreB - scoreA;
+          });
+          aiPick = pool[0];
+        } else {
+          aiPick = aiCandidates[Math.floor(Math.random() * aiCandidates.length)];
+        }
+
         if (aiPick.owner === 'player' && aiPick.power > 2) {
           aiPick.power -= 1;
         } else {
+          if (aiPick.owner === 'player') recordMistake(0.45);
           aiPick.owner = 'ai';
           aiPick.power = 2;
         }
@@ -171,7 +203,8 @@ export default function HexDominionGame({
             trauma: 0.52,
             chromatic: 0.8,
             fovKick: 5,
-            shockwaveRadius: 7.5
+            shockwaveRadius: 7.5,
+            debrisCount: 18
           });
           resetBoardRef.current();
         } else {
@@ -180,11 +213,12 @@ export default function HexDominionGame({
         }
       }
     },
-    [addScore, scoreRef, syncTileVisuals, triggerGameOver]
+    [addScore, director, recordMistake, scoreRef, syncTileVisuals, triggerGameOver]
   );
 
   const handleStart = useCallback(() => {
     setTurnCount(1);
+    stageRef.current?.resetStyleRank();
     resetBoardRef.current();
     startWithCountdown();
   }, [startWithCountdown]);
@@ -230,7 +264,7 @@ export default function HexDominionGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 19-Tile 3D Hexagonal Archipelago (Radius 2 axial hex grid)
+    // Build 19-Tile 3D Hexagonal Archipelago (Radius 2 axial hex grid) with Studio PBR clearcoat
     const hexRadius = 1.25;
     const hexGeo = new THREE.CylinderGeometry(hexRadius * 0.92, hexRadius * 0.98, 0.55, 6);
     const unitGeo = new THREE.OctahedronGeometry(0.42, 0);
@@ -243,10 +277,12 @@ export default function HexDominionGame({
       for (let r = r1; r <= r2; r++) {
         const x = hexRadius * 1.75 * (q + r / 2);
         const z = hexRadius * 1.52 * r;
-        const baseMat = new THREE.MeshStandardMaterial({
+        const baseMat = new THREE.MeshPhysicalMaterial({
           color: OWNER_COLORS.neutral,
-          roughness: 0.35,
-          metalness: 0.65
+          roughness: 0.24,
+          metalness: 0.72,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.14
         });
         const baseMesh = new THREE.Mesh(hexGeo, baseMat);
         baseMesh.position.set(x, 0.28, z);
@@ -254,11 +290,13 @@ export default function HexDominionGame({
         baseMesh.receiveShadow = true;
         stage.scene.add(baseMesh);
 
-        const unitMat = new THREE.MeshStandardMaterial({
+        const unitMat = new THREE.MeshPhysicalMaterial({
           color: 0x38bdf8,
           emissive: 0x0284c7,
-          emissiveIntensity: 0.6,
-          roughness: 0.2
+          emissiveIntensity: 0.65,
+          roughness: 0.14,
+          metalness: 0.35,
+          clearcoat: 1.0
         });
         const unitMesh = new THREE.Mesh(unitGeo, unitMat);
         unitMesh.position.set(x, 0.95, z);
@@ -281,6 +319,24 @@ export default function HexDominionGame({
       }
     }
     tilesRef.current = createdTiles;
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const targets = createdTiles.filter((t) => t.owner !== 'player').slice(0, 2);
+      targets.forEach((t) => {
+        t.owner = 'player';
+        t.power = Math.max(3, t.power + 1);
+        syncTileVisuals(t);
+        stage.particles.burst(t.x, 0.95, t.z, 26, 0x38bdf8, 8.5);
+        stage.triggerShockwave(t.x, 0.1, t.z, 0x38bdf8, 3.6, 0.4);
+      });
+      const pCount = createdTiles.filter((t) => t.owner === 'player').length;
+      const aCount = createdTiles.filter((t) => t.owner === 'ai').length;
+      setPlayerHexes(pCount);
+      setAiHexes(aCount);
+      addScore(180);
+      stage.spawnFloatingText('ORBITAL HEX SURGE +180!', 0, 2.0, 0, '#38bdf8', { scale: 1.35 });
+    });
 
     resetBoardRef.current = () => {
       createdTiles.forEach((t, idx) => {
@@ -343,7 +399,7 @@ export default function HexDominionGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-indigo-500/20 select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-indigo-400">
             <Hexagon className="w-3.5 h-3.5" /> GILIRAN {turnCount}

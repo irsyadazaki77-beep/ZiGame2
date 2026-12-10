@@ -55,6 +55,13 @@ export default defineConfig(() => {
             if (id.includes('node_modules/three')) {
               return 'vendor-three';
             }
+            if (
+              id.includes('src/utils/threeStage') ||
+              id.includes('src/utils/proceduralModels3D') ||
+              id.includes('src/utils/hangarRuntime3D')
+            ) {
+              return 'engine-3d-core';
+            }
             if (id.includes('node_modules/firebase')) {
               return 'vendor-firebase';
             }
@@ -77,7 +84,7 @@ export default defineConfig(() => {
       logErrorPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'ZIGAME - Retro Cyber Arcade',
@@ -86,6 +93,7 @@ export default defineConfig(() => {
           theme_color: '#080a0f',
           background_color: '#080a0f',
           display: 'standalone',
+          orientation: 'any',
           start_url: '/',
           scope: '/',
           icons: [
@@ -110,6 +118,7 @@ export default defineConfig(() => {
           ]
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
@@ -162,7 +171,7 @@ export default defineConfig(() => {
           ]
         },
         devOptions: {
-          enabled: process.env.ENABLE_PWA_DEV === 'true',
+          enabled: true,
           type: 'module',
         }
       })

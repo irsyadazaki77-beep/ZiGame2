@@ -15,6 +15,54 @@ export interface GameMastery {
   lastEarnedAt?: number;
 }
 
+export type HangarChassisId = 'interceptor' | 'hypercar' | 'vanguard-mech';
+export type HangarFinishId = 'anodized-carbon' | 'chrome-mirror' | 'brushed-gold' | 'matte-stealth' | 'prism-glass';
+export type HangarTrailId = 'cyan-ion' | 'solar-flare' | 'crimson-pulse' | 'emerald-matrix' | 'void-prism';
+
+export type HangarSkillBranchId = 'offense' | 'chrono' | 'bastion';
+export type HangarSkillNodeId =
+  | 'plasma_overclock'
+  | 'emp_capacitor'
+  | 'titan_breaker'
+  | 'chrono_catalyst'
+  | 'vector_thrusters'
+  | 'hyper_combo'
+  | 'aegis_plating'
+  | 'phase_graze'
+  | 'dash_capacitor';
+
+export interface HangarSkillModifiers {
+  totalTiers: number;
+  fireRateMult: number;
+  bossDamageMult: number;
+  staggerDamageMult: number;
+  shockwaveScaleMult: number;
+  overdriveChargeMult: number;
+  overdriveDurationBonusSec: number;
+  scoreMultiplierBonus: number;
+  moveSpeedMult: number;
+  dashCooldownMult: number;
+  bonusShields: number;
+  invulnBonusSec: number;
+  grazeRadiusMult: number;
+  grazeOverdriveBonus: number;
+}
+
+export interface PlayerLoadout3D {
+  chassisId: HangarChassisId;
+  pilotAvatarId: string;
+  materialFinish: HangarFinishId;
+  primaryHex: string;
+  accentHex: string;
+  trailEffectId: HangarTrailId;
+  announcerEnabled: boolean;
+  spatialAudioEnabled: boolean;
+  unlockedChassis?: string[];
+  unlockedFinishes?: string[];
+  unlockedTrails?: string[];
+  skillTree?: Partial<Record<HangarSkillNodeId, number>>;
+}
+
 export interface PlayerProfile {
   uid?: string;
   username?: string;
@@ -52,6 +100,11 @@ export interface PlayerProfile {
   battlePassPremium?: boolean;
   claimedBattlePassIds?: string[];
   bossRaidDamage?: number;
+  unlockedVfx?: string[];
+  equippedVfxColor?: number;
+
+  // ZIGAME 4.0 3D Hangar Loadout & Dynamic Audio Preferences
+  loadout3D?: PlayerLoadout3D;
 
   settings?: {
     reducedMotion?: boolean;

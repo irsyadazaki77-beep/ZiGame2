@@ -14,6 +14,7 @@ import {
   MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { disposeObject3D } from '../../utils/threeCleanup';
+import { buildContactShadowPlane3D, createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
 import { ShieldAlert, Terminal, KeyRound } from 'lucide-react';
 
 interface Guard3D {
@@ -60,23 +61,26 @@ function buildSecurityGuard3D(): THREE.Group {
 
 function buildTerminalMesh3D(): THREE.Group {
   const g = new THREE.Group();
-  const baseMat = new THREE.MeshStandardMaterial({
+  const baseMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e293b,
-    metalness: 0.8,
-    roughness: 0.3
+    metalness: 0.85,
+    roughness: 0.22,
+    clearcoat: 0.8
   });
-  const holoMat = new THREE.MeshStandardMaterial({
+  const holoMat = new THREE.MeshPhysicalMaterial({
     color: 0x06b6d4,
     emissive: 0x22d3ee,
-    emissiveIntensity: 0.9,
-    roughness: 0.15
+    emissiveIntensity: 0.95,
+    roughness: 0.12,
+    metalness: 0.3,
+    clearcoat: 1.0
   });
-  const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.85, 0.75), baseMat);
+  const pedestal = new THREE.Mesh(createRoundedBoxGeometry(0.75, 0.85, 0.75, 3, 0.12), baseMat);
   pedestal.position.y = 0.425;
   pedestal.castShadow = true;
   const holoCube = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), holoMat);
   holoCube.position.y = 1.25;
-  g.add(pedestal, holoCube);
+  g.add(pedestal, holoCube, buildContactShadowPlane3D(1.1, 0.42));
   return g;
 }
 
@@ -120,7 +124,9 @@ export default function NeonHeistGame({
     hacked: 0,
     required: 3,
     speed: 6.8,
-    empCloakTimer: 0
+    empCloakTimer: 0,
+    detectMeter: 0,
+    ghostGrazeCooldown: 0
   });
 
   const dirsRef = useRef({ left: false, right: false, up: false, down: false });
@@ -138,7 +144,9 @@ export default function NeonHeistGame({
       hacked: 0,
       required: 3,
       speed: 6.8,
-      empCloakTimer: 0
+      empCloakTimer: 0,
+      detectMeter: 0,
+      ghostGrazeCooldown: 0
     };
     setFloorLevel(1);
     setHackedCount(0);
@@ -246,10 +254,13 @@ export default function NeonHeistGame({
 
     // Extraction Portal Ring at North End (z = -6.8)
     const portalGroup = new THREE.Group();
-    const portalMat = new THREE.MeshStandardMaterial({
+    const portalMat = new THREE.MeshPhysicalMaterial({
       color: 0x10b981,
       emissive: 0x10b981,
-      emissiveIntensity: 0.9
+      emissiveIntensity: 0.95,
+      metalness: 0.65,
+      roughness: 0.16,
+      clearcoat: 1.0
     });
     const portalRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.1, 10, 24), portalMat);
     portalRing.rotation.x = Math.PI / 2;
@@ -430,15 +441,13 @@ export default function NeonHeistGame({
         return;
       }
 
-      // Update Patrolling Guards & 3D Vision Cone Detection
+      // Update Patrolling Guards & Fair 3D Vision Cone Detection with brief stealth grace
       const cloaked = hs.empCloakTimer > 0;
+      if (hs.ghostGrazeCooldown > 0) hs.ghostGrazeCooldown = Math.max(0, hs.ghostGrazeCooldown - dt);
+      let beingSpotted = false;
+
       for (const g of guardsRef.current) {
         const coneMesh = g.group.getObjectByName('visionCone') as THREE.Mesh | undefined;
-        if (coneMesh) {
-          const cMat = coneMesh.material as THREE.MeshBasicMaterial;
-          cMat.color.setHex(cloaked ? 0x38bdf8 : 0xef4444);
-          cMat.opacity = cloaked ? 0.06 : 0.22;
-        }
         const patrolStep = cloaked ? g.speed * 0.12 : g.speed;
         g.x += g.dirX * patrolStep * dt;
         if (g.x > g.patrolMaxX) {
@@ -451,31 +460,68 @@ export default function NeonHeistGame({
         g.group.position.set(g.x, 0, g.z);
         g.group.rotation.y = g.dirX > 0 ? Math.PI / 2 : -Math.PI / 2;
 
-        if (cloaked) continue;
+        if (cloaked) {
+          if (coneMesh) {
+            const cMat = coneMesh.material as THREE.MeshBasicMaterial;
+            cMat.color.setHex(0x38bdf8);
+            cMat.opacity = 0.06;
+          }
+          continue;
+        }
 
-        // Check proximity or vision cone
+        // Fair proximity and tightened vision cone check with 0.20s lock-on grace
         const dx = hs.x - g.x;
         const dz = hs.z - g.z;
         const dist = Math.hypot(dx, dz);
-        const inFront = dx * g.dirX > 0.2 && Math.abs(dz) < 1.35 && dist < 3.85;
-        if (dist < 0.85 || inFront) {
-          stage.particles.burst(hs.x, 0.9, hs.z, 38, 0xef4444, 9.5);
-          stage.triggerImpactJuice({
-            x: hs.x,
-            y: 0.9,
-            z: hs.z,
-            colorHex: 0xef4444,
-            debrisCount: 16,
-            trauma: 0.78,
-            hitStopSec: 0.06,
-            shockwaveRadius: 4.5
-          });
-          stage.triggerFinisherSlowMo(0.42, 0.25);
-          audioController.playSpatialSfx('explosion', hs.x / 7, 0.9);
-          audioController.playGameOver();
-          triggerGameOver(scoreRef.current);
-          return;
+        const inFront = dx * g.dirX > 0.25 && Math.abs(dz) < 1.18 && dist < 3.65;
+        const directTouch = dist < 0.78;
+
+        if (directTouch || inFront) {
+          beingSpotted = true;
+          hs.detectMeter += directTouch ? dt * 6.5 : dt * 5.0; // ~0.20s grace to duck out of cone edge
+          if (coneMesh) {
+            const cMat = coneMesh.material as THREE.MeshBasicMaterial;
+            cMat.color.setHex(0xfacc15);
+            cMat.opacity = 0.36;
+          }
+          if (hs.detectMeter >= 1) {
+            stage.particles.burst(hs.x, 0.9, hs.z, 38, 0xef4444, 9.5);
+            stage.triggerImpactJuice({
+              x: hs.x,
+              y: 0.9,
+              z: hs.z,
+              colorHex: 0xef4444,
+              debrisCount: 16,
+              trauma: 0.78,
+              hitStopSec: 0.06,
+              shockwaveRadius: 4.5
+            });
+            stage.triggerFinisherSlowMo(0.42, 0.25);
+            audioController.playSpatialSfx('explosion', hs.x / 7, 0.9);
+            audioController.playGameOver();
+            triggerGameOver(scoreRef.current);
+            return;
+          }
+        } else {
+          if (coneMesh) {
+            const cMat = coneMesh.material as THREE.MeshBasicMaterial;
+            cMat.color.setHex(0xef4444);
+            cMat.opacity = 0.22;
+          }
+          // Ghost Slip near-miss stealth bonus when sneaking right behind a guard
+          if (dist < 1.85 && dx * g.dirX < -0.2 && hs.ghostGrazeCooldown <= 0) {
+            hs.ghostGrazeCooldown = 1.6;
+            const slipSnap = stage.registerStyleAction(65, 10, 'GHOST SLIP');
+            const pts = Math.round(25 * slipSnap.multiplier);
+            addScore(pts);
+            stage.spawnFloatingText(`GHOST SLIP +${pts}`, hs.x, 1.75, hs.z, '#38bdf8', { scale: 0.95 });
+            audioController.playSpatialSfx('combo', hs.x / 7, 1.25);
+          }
         }
+      }
+
+      if (!beingSpotted && hs.detectMeter > 0) {
+        hs.detectMeter = Math.max(0, hs.detectMeter - dt * 3.5);
       }
     });
 
@@ -494,7 +540,7 @@ export default function NeonHeistGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-cyan-500/20 select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-cyan-400">
             <KeyRound className="w-3.5 h-3.5" /> LANTAI {floorLevel}

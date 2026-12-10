@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { sendApiError } from '../requestContext';
+import { arenaManager } from '../realtimeArenaServer';
 
 export interface MultiplayerRoomState {
   code: string;
@@ -143,5 +144,20 @@ multiplayerRoutes.post('/multiplayer/rooms/:code/sync', (req, res) => {
   }
   room.updatedAt = Date.now();
 
+  return res.json({ success: true, room });
+});
+
+// Public Live Arena Directory (for Home Live Hub & Spectator Hall)
+multiplayerRoutes.get('/multiplayer/arena/rooms', (_req, res) => {
+  const roomsList = arenaManager.getPublicDirectory();
+  return res.json({ success: true, rooms: roomsList });
+});
+
+// Lookup a single Live Arena room snapshot via HTTP
+multiplayerRoutes.get('/multiplayer/arena/rooms/:code', (req, res) => {
+  const room = arenaManager.getRoom(String(req.params.code || ''));
+  if (!room) {
+    return sendApiError(res, 404, 'NOT_FOUND', 'Arena room tidak ditemukan.');
+  }
   return res.json({ success: true, room });
 });

@@ -85,11 +85,22 @@ export function disposeThreeScene(
 
   // 4. Clean up renderer & WebGL context
   if (renderer) {
+    let isSoftwareGl = false;
+    try {
+      const gl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      }
+    } catch {}
+
     try {
       renderer.dispose();
     } catch {}
 
-    if (typeof (renderer as any).forceContextLoss === 'function') {
+    if (!isSoftwareGl && typeof (renderer as any).forceContextLoss === 'function') {
       try {
         (renderer as any).forceContextLoss();
       } catch {}

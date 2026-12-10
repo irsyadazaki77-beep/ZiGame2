@@ -16,6 +16,8 @@ import {
   updateHoloLabelSprite3D,
   dampValue
 } from '../../utils/threeStage';
+import { SpringDamper1D } from '../../utils/gameLogic3D';
+import { buildContactShadowPlane3D } from '../../utils/proceduralModels3D';
 import { Zap, Flame } from 'lucide-react';
 
 export default function JumpRopeGame({
@@ -30,10 +32,14 @@ export default function JumpRopeGame({
     gameState,
     score,
     addScore,
+    incrementCombo,
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    inputBuffer,
+    director,
+    recordGraze
   } = useGameEngine({
     gameId: 'jump-rope',
     onGameOver,
@@ -58,22 +64,30 @@ export default function JumpRopeGame({
     ropeSpeed: 3.4,
     jumps: 0,
     scoredThisCycle: false,
-    scaleY: 1,
-    scaleXZ: 1,
+    shieldCharges: 0,
+    scaleSpring: new SpringDamper1D(1.0, 260, 20),
     bannerTimer: 0
   });
+
+  const executeJump = useCallback(() => {
+    const st = ropeStateRef.current;
+    st.jumping = true;
+    st.vy = 10.2;
+    st.scaleSpring.set(1.28, 3.6);
+    stageRef.current?.particles.burst(0, 0.1, 0, 10, 0x4ade80, 4.2);
+    audioController.playJump();
+  }, []);
 
   const jump = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const st = ropeStateRef.current;
     if (!st.jumping) {
-      st.jumping = true;
-      st.vy = 9.8;
-      st.scaleY = 1.26;
-      st.scaleXZ = 0.84;
-      audioController.playJump();
+      executeJump();
+    } else {
+      // Buffer early jump input before landing (160ms)
+      inputBuffer.buffer('jump', 0.16);
     }
-  }, []);
+  }, [executeJump, inputBuffer]);
 
   const handleStart = useCallback(() => {
     ropeStateRef.current = {
@@ -84,12 +98,13 @@ export default function JumpRopeGame({
       ropeSpeed: 3.4,
       jumps: 0,
       scoredThisCycle: false,
-      scaleY: 1,
-      scaleXZ: 1,
+      shieldCharges: 0,
+      scaleSpring: new SpringDamper1D(1.0, 260, 20),
       bannerTimer: 0
     };
     setJumps(0);
     setRpm(60);
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -176,7 +191,7 @@ export default function JumpRopeGame({
       ring2.position.y = 1.85;
       const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), glowMat);
       orb.position.y = 2.52;
-      g.add(base, shaft, ring1, ring2, orb);
+      g.add(buildContactShadowPlane3D(1.5, 1.5, 0.45), base, shaft, ring1, ring2, orb);
       return { g, orb };
     };
 
@@ -227,18 +242,32 @@ export default function JumpRopeGame({
     comboSprite.visible = false;
     stage.scene.add(comboSprite);
 
+    stage.setOverdriveHandler(() => {
+      const st = ropeStateRef.current;
+      st.shieldCharges = Math.min(2, st.shieldCharges + 1);
+      st.ropeSpeed = Math.max(3.6, st.ropeSpeed * 0.85);
+      addScore(180);
+      stage.spawnFloatingText('PHASE SHIELD +180!', 0, 2.3, 0, '#facc15', { scale: 1.3 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       pylonL.orb.rotation.y = elapsed * 2.8;
       pylonR.orb.rotation.y = -elapsed * 2.8;
 
       if (gameStateRef.current !== 'playing') return;
 
+      inputBuffer.tick(dt);
+      director.tick(dt);
+
       const st = ropeStateRef.current;
-      st.ropeSpeed = Math.min(8.5, st.ropeSpeed + dt * 0.09);
+      const paceMul = director.getSpeedMultiplier(1.0);
+      st.ropeSpeed = Math.min(8.6, st.ropeSpeed + dt * 0.085 * paceMul);
+      const effectiveSpeed = st.ropeSpeed * (stage.isOverdriveActive() ? 0.88 : 1.0);
       const prevAngle = st.ropeAngle;
-      st.ropeAngle = (st.ropeAngle + st.ropeSpeed * dt) % (Math.PI * 2);
+      st.ropeAngle = (st.ropeAngle + effectiveSpeed * dt) % (Math.PI * 2);
 
       ropePivot.rotation.x = st.ropeAngle;
+      stage.setCameraSpeedBoost(Math.max(0, (effectiveSpeed - 3.4) / 6.0));
 
       if (st.jumping) {
         st.y += st.vy * dt;
@@ -247,17 +276,22 @@ export default function JumpRopeGame({
           st.y = 0;
           st.vy = 0;
           st.jumping = false;
-          // Squash on landing
-          st.scaleY = 0.78;
-          st.scaleXZ = 1.22;
+          // Squash on landing via spring damper
+          st.scaleSpring.set(0.76, -3.2);
+          // Immediately honor buffered jump input on touchdown
+          if (inputBuffer.consume('jump')) {
+            executeJump();
+          }
         }
+      } else if (inputBuffer.consume('jump')) {
+        executeJump();
       }
 
-      st.scaleY = dampValue(st.scaleY, 1.0, 14, dt);
-      st.scaleXZ = dampValue(st.scaleXZ, 1.0, 14, dt);
+      const scaleY = st.scaleSpring.step(1.0, dt);
+      const scaleXZ = 1 / Math.sqrt(Math.max(0.55, scaleY));
 
       hero.group.position.set(0, st.y, 0);
-      hero.group.scale.set(st.scaleXZ, st.scaleY, st.scaleXZ);
+      hero.group.scale.set(scaleXZ, scaleY, scaleXZ);
       hero.armL.rotation.x = dampValue(hero.armL.rotation.x, st.jumping ? -1.15 : 0, 16, dt);
       hero.armR.rotation.x = dampValue(hero.armR.rotation.x, st.jumping ? -1.15 : 0, 16, dt);
       hero.legL.rotation.x = dampValue(hero.legL.rotation.x, st.jumping ? 0.55 : 0, 16, dt);
@@ -275,32 +309,76 @@ export default function JumpRopeGame({
       }
 
       if (prevAngle > Math.PI * 1.5 && st.ropeAngle < Math.PI * 0.5) {
-        if (st.y < 0.48) {
-          stage.particles.burst(0, 0.4, 0, 38, 0xef4444, 9.5);
-          stage.triggerShockwave(0, 0.08, 0, 0xef4444, 4.2, 0.45);
-          stage.triggerTrauma(0.75);
-          audioController.playExplosion();
-          audioController.playGameOver();
-          triggerGameOver(scoreRef.current);
-          return;
+        // Fair clearance threshold (0.42 instead of 0.48) so near-apex & late-landing jumps feel honest
+        if (st.y < 0.42) {
+          if (st.shieldCharges > 0) {
+            st.shieldCharges -= 1;
+            director.recordMistake();
+            stage.triggerImpactJuice({
+              x: 0,
+              y: 0.6,
+              z: 0,
+              colorHex: 0x38bdf8,
+              hitStopSec: 0.04,
+              trauma: 0.4,
+              chromatic: 0.55,
+              shockwaveRadius: 4.0,
+              debrisCount: 10
+            });
+            stage.spawnFloatingText('PHASE SHIELD!', 0, 1.8, 0, '#38bdf8', { scale: 1.2 });
+            audioController.playPowerup();
+          } else {
+            stage.triggerImpactJuice({
+              x: 0,
+              y: 0.4,
+              z: 0,
+              colorHex: 0xef4444,
+              hitStopSec: 0.055,
+              trauma: 0.78,
+              chromatic: 0.85,
+              shockwaveRadius: 4.5,
+              debrisCount: 18
+            });
+            stage.particles.burst(0, 0.4, 0, 38, 0xef4444, 9.5);
+            audioController.playExplosion();
+            audioController.playGameOver();
+            triggerGameOver(scoreRef.current);
+            return;
+          }
         } else {
           st.jumps += 1;
+          incrementCombo();
+          director.recordSuccess(1.0);
+          const isClutchGraze = st.y >= 0.42 && st.y < 0.62;
           const isPerfect = st.y >= 0.72;
-          const earned = 20 + st.jumps * 2 + (isPerfect ? 15 : 0);
+          const earned = 20 + st.jumps * 2 + (isPerfect ? 15 : isClutchGraze ? 22 : 0);
           setJumps(st.jumps);
-          setRpm(Math.round(st.ropeSpeed * 18));
+          setRpm(Math.round(effectiveSpeed * 18));
           addScore(earned);
+          if (isClutchGraze) {
+            recordGraze(15, 'CLUTCH GRAZE!', 0, 1.5, 0);
+          }
+          stage.triggerImpactJuice({
+            x: 0,
+            y: 0.15,
+            z: 0,
+            colorHex: isPerfect ? 0xfacc15 : isClutchGraze ? 0x38bdf8 : 0x22c55e,
+            hitStopSec: isPerfect || isClutchGraze ? 0.02 : 0,
+            trauma: 0.18,
+            chromatic: isPerfect ? 0.35 : 0.12,
+            fovKick: isPerfect ? 2.5 : 0,
+            shockwaveRadius: 3.2,
+            debrisCount: isPerfect ? 8 : 4
+          });
           stage.particles.burst(0, 0.15, 0, isPerfect ? 26 : 18, 0x22c55e, 7.2);
-          stage.triggerShockwave(0, 0.08, 0, isPerfect ? 0xfacc15 : 0x22c55e, 3.2, 0.38);
           stage.spawnFloatingText(
-            isPerfect ? `PERFECT +${earned}!` : `+${earned}`,
+            isPerfect ? `PERFECT +${earned}!` : isClutchGraze ? `GRAZE +${earned}!` : `+${earned}`,
             0,
             1.65,
             0,
-            isPerfect ? '#facc15' : '#4ade80',
-            { scale: isPerfect ? 1.25 : 1.0 }
+            isPerfect ? '#facc15' : isClutchGraze ? '#38bdf8' : '#4ade80',
+            { scale: isPerfect || isClutchGraze ? 1.25 : 1.0 }
           );
-          stage.triggerTrauma(0.18);
           if (isPerfect) {
             updateHoloLabelSprite3D(comboSprite, `PERFECT x${st.jumps}!`, {
               borderColor: '#4ade80',
@@ -318,7 +396,7 @@ export default function JumpRopeGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, executeJump, incrementCombo, inputBuffer, recordGraze, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-emerald-500/20 touch-none select-none">
@@ -328,7 +406,7 @@ export default function JumpRopeGame({
         onPointerDown={jump}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-emerald-400">
             <Flame className="w-3.5 h-3.5" /> LOMPATAN: {jumps}

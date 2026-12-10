@@ -13,6 +13,13 @@ import {
   triggerMeshHitFlash,
   MotionRibbonPool3D
 } from '../../utils/threeStage';
+import {
+  buildContactShadowPlane3D,
+  buildPowerUpOrb3D,
+  animatePowerUpOrb3D,
+  createRoundedBoxGeometry,
+  buildStudioArenaFrame3D
+} from '../../utils/proceduralModels3D';
 import { gameFx } from '../../utils/gameFx';
 import { Zap, Sparkles } from 'lucide-react';
 
@@ -38,7 +45,8 @@ export default function SnakeGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    inputBuffer
   } = useGameEngine({
     gameId: 'snake',
     onGameOver,
@@ -82,10 +90,11 @@ export default function SnakeGame({
   }, [startWithCountdown]);
 
   const setDirection = useCallback((dx: number, dz: number) => {
+    const dirName = dx === 1 ? 'RIGHT' : dx === -1 ? 'LEFT' : dz === 1 ? 'DOWN' : 'UP';
     const cur = snakeStateRef.current.dir;
-    if (cur.x === -dx && cur.z === -dz) return; // Prevent 180 self-reverse
-    snakeStateRef.current.nextDir = { x: dx, z: dz };
-  }, []);
+    const curName = cur.x === 1 ? 'RIGHT' : cur.x === -1 ? 'LEFT' : cur.z === 1 ? 'DOWN' : 'UP';
+    inputBuffer.enqueueDirection(dirName, curName, 2);
+  }, [inputBuffer]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -134,16 +143,16 @@ export default function SnakeGame({
     try {
       stage = new ThreeStageController({
         container,
-        backgroundColor: 0x050e0a,
-        fogColor: 0x050e0a,
-        fogDensity: 0.015,
+        backgroundColor: 0x0b0f18,
+        fogColor: 0x0b0f18,
+        fogDensity: 0.013,
         initialPreset: 'isometric',
-        gridPrimaryColor: '#22c55e',
-        gridSecondaryColor: '#07150f',
+        gridPrimaryColor: '#34d399',
+        gridSecondaryColor: '#111622',
         cameraPresets: {
-          isometric: { position: [10.5, 13.8, 10.5], lookAt: [0, 0.3, 0], fov: 46 },
-          chase: { position: [0, 9.5, 13.5], lookAt: [0, 0.3, -1], fov: 52 },
-          diorama: { position: [0, 18.8, 1.5], lookAt: [0, 0, 0], fov: 46 }
+          isometric: { position: [10.8, 14.2, 10.8], lookAt: [0, 0.25, 0], fov: 44 },
+          chase: { position: [0, 9.8, 13.8], lookAt: [0, 0.25, -1], fov: 48 },
+          diorama: { position: [0, 19.2, 1.5], lookAt: [0, 0, 0], fov: 44 }
         }
       });
     } catch (err) {
@@ -154,57 +163,50 @@ export default function SnakeGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 3D Perimeter Arena Fence (4 glowing walls)
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      emissive: 0x16a34a,
-      emissiveIntensity: 0.55,
-      roughness: 0.25,
-      metalness: 0.7
-    });
-    const span = (GRID_HALF + 0.8) * 2;
-    const wallH = new THREE.Mesh(new THREE.BoxGeometry(span, 0.45, 0.22), wallMat);
-    wallH.position.set(0, 0.225, -(GRID_HALF + 0.8));
-    const wallS = wallH.clone();
-    wallS.position.z = GRID_HALF + 0.8;
-    const wallW = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.45, span), wallMat);
-    wallW.position.set(-(GRID_HALF + 0.8), 0.225, 0);
-    const wallE = wallW.clone();
-    wallE.position.x = GRID_HALF + 0.8;
-    stage.scene.add(wallH, wallS, wallW, wallE);
+    // Architectural Dark Studio Perimeter Frame (beveled curbs + corner bollards + subtle guide)
+    const span = (GRID_HALF + 0.65) * 2;
+    const arenaFrame = buildStudioArenaFrame3D(span, span, 0x34d399, 0.52, 0.42);
+    stage.scene.add(arenaFrame);
 
-    // Multi-part 3D Snake Head Group (Head + 2 Glowing Eyes + Crest)
+    // Sculpted Multi-Part 3D Snake Head (Chamfered Clearcoat Carapace + Visor Ridge + Luminous Eyes)
     const headGroup = new THREE.Group();
     const headMat = new THREE.MeshPhysicalMaterial({
-      color: 0x22c55e,
-      metalness: 0.25,
-      roughness: 0.38,
-      clearcoat: 0.35
+      color: 0x10b981,
+      metalness: 0.32,
+      roughness: 0.22,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.1
+    });
+    const crestMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      metalness: 0.72,
+      roughness: 0.48
     });
     const eyeMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
       emissive: 0xfacc15,
-      emissiveIntensity: 0.85
+      emissiveIntensity: 0.8
     });
-    const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.68, 0.88), headMat);
+    const headBox = new THREE.Mesh(createRoundedBoxGeometry(0.86, 0.64, 0.94, 3, 0.22), headMat);
     headBox.position.y = 0.34;
     headBox.castShadow = true;
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), eyeMat);
-    eyeL.position.set(-0.24, 0.52, -0.36);
+    const crest = new THREE.Mesh(createRoundedBoxGeometry(0.42, 0.12, 0.62, 2, 0.04), crestMat);
+    crest.position.set(0, 0.66, 0.06);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), eyeMat);
+    eyeL.position.set(-0.24, 0.48, -0.38);
     const eyeR = eyeL.clone();
     eyeR.position.x = 0.24;
-    headGroup.add(headBox, eyeL, eyeR);
+    headGroup.add(buildContactShadowPlane3D(1.05, 1.05, 0.45), headBox, crest, eyeL, eyeR);
     stage.scene.add(headGroup);
 
-    // Instanced Body Segments
+    // Smooth Rounded Instanced Body Segments
     const maxSegments = 225;
-    const segGeo = new THREE.BoxGeometry(0.76, 0.56, 0.76);
-    const segMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      emissive: 0x15803d,
-      emissiveIntensity: 0.18,
-      roughness: 0.42,
-      metalness: 0.25
+    const segGeo = createRoundedBoxGeometry(0.76, 0.56, 0.76, 3, 0.22);
+    const segMat = new THREE.MeshPhysicalMaterial({
+      color: 0x34d399,
+      metalness: 0.28,
+      roughness: 0.34,
+      clearcoat: 0.55
     });
     const bodyInstanced = new THREE.InstancedMesh(segGeo, segMat, maxSegments);
     bodyInstanced.frustumCulled = false;
@@ -218,25 +220,8 @@ export default function SnakeGame({
       color: 0x22c55e,
     });
 
-    // 3D Neon Apple Group (Core + Stem + Leaf)
-    const appleGroup = new THREE.Group();
-    const appleCore = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.44, 1),
-      new THREE.MeshStandardMaterial({
-        color: 0xef4444,
-        emissive: 0xdc2626,
-        emissiveIntensity: 0.75,
-        roughness: 0.18
-      })
-    );
-    appleCore.position.y = 0.48;
-    const appleRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.04, 8, 20),
-      new THREE.MeshBasicMaterial({ color: 0xfca5a5 })
-    );
-    appleRing.rotation.x = Math.PI / 2;
-    appleRing.position.y = 0.48;
-    appleGroup.add(appleCore, appleRing);
+    // 3D Composite PBR Energy Apple Orb
+    const appleGroup = buildPowerUpOrb3D('overdrive', 0.92).group;
     stage.scene.add(appleGroup);
 
     const dummyMat = new THREE.Matrix4();
@@ -313,10 +298,7 @@ export default function SnakeGame({
 
     stage.startLoop((dt, elapsed) => {
       if (dt <= 0) return;
-      appleGroup.rotation.y = elapsed * 3;
-      appleCore.position.y = 0.48 + Math.sin(elapsed * 5) * 0.1;
-      const pulse = 1 + Math.sin(elapsed * 6.5) * 0.14;
-      appleCore.scale.set(pulse, pulse, pulse);
+      animatePowerUpOrb3D(appleGroup, elapsed, 0.52);
       snakeRibbon.update(dt);
 
       if (gameStateRef.current !== 'playing') return;
@@ -332,15 +314,23 @@ export default function SnakeGame({
       if (st.stepTimer < interval) return;
       st.stepTimer -= interval;
 
-      st.dir = st.nextDir;
+      // Consume next safe FIFO direction from input queue (zero rapid double-tap suicide!)
+      const queued = inputBuffer.dequeueDirection();
+      if (queued === 'UP') st.dir = { x: 0, z: -1 };
+      else if (queued === 'DOWN') st.dir = { x: 0, z: 1 };
+      else if (queued === 'LEFT') st.dir = { x: -1, z: 0 };
+      else if (queued === 'RIGHT') st.dir = { x: 1, z: 0 };
+
       const newHead: GridCoord = {
         x: st.segments[0].x + st.dir.x,
         z: st.segments[0].z + st.dir.z
       };
 
-      // Wall or self collision check
+      // Fair collision check: tail tip moves away this tick unless eating apple!
+      const willEat = newHead.x === st.apple.x && newHead.z === st.apple.z;
+      const bodyToCheck = willEat ? st.segments : st.segments.slice(0, -1);
       const hitWall = Math.abs(newHead.x) > GRID_HALF || Math.abs(newHead.z) > GRID_HALF;
-      const hitSelf = st.segments.some((s) => s.x === newHead.x && s.z === newHead.z);
+      const hitSelf = bodyToCheck.some((s) => s.x === newHead.x && s.z === newHead.z);
       if (hitWall || hitSelf) {
         stage.triggerFinisherSlowMo(st.segments[0].x, 0.55, st.segments[0].z, 0xef4444);
         stage.spawnFloatingText('CRASH!', st.segments[0].x, 1.35, st.segments[0].z, '#ef4444', { scale: 1.35 });
@@ -409,7 +399,7 @@ export default function SnakeGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, inputBuffer, scoreRef, triggerGameOver]);
 
   return (
     <div
@@ -435,7 +425,7 @@ export default function SnakeGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="font-semibold text-emerald-400">PANJANG: {snakeLen}</span>
           <span aria-hidden="true">·</span>

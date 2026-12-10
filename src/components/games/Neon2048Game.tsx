@@ -11,6 +11,11 @@ import {
   CameraPreset3D,
   QualityLevel3D
 } from '../../utils/threeStage';
+import {
+  createRoundedBoxGeometry,
+  buildStudioArenaFrame3D
+} from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { Grid, Sparkles, Zap } from 'lucide-react';
 
 const VALUE_COLORS: Record<number, { bg: string; hex: number }> = {
@@ -162,12 +167,23 @@ export default function Neon2048Game({
         gridRef.current = b;
         syncBoard3DRef.current();
         if (gained > 0) {
-          addScore(gained);
+          const styleSnap = stageRef.current?.registerStyleAction(
+            Math.min(180, 28 + Math.log2(gained) * 14),
+            Math.min(24, 6 + Math.floor(Math.log2(gained) * 2.5)),
+            gained >= 64 ? 'FUSION SURGE!' : 'MERGE'
+          );
+          const finalGained = Math.round(gained * (styleSnap?.multiplier ?? 1));
+          addScore(finalGained);
           audioController.playScore();
           stageRef.current?.particles.burst(0, 0.8, 0, 20, 0xf43f5e, 6.5);
-          stageRef.current?.spawnFloatingText(`MERGE +${gained}!`, 0, 1.55, 0, gained >= 64 ? '#facc15' : '#f43f5e', {
-            scale: gained >= 64 ? 1.3 : 1.05
-          });
+          stageRef.current?.spawnFloatingText(
+            `MERGE +${finalGained}!`,
+            0,
+            1.55,
+            0,
+            gained >= 64 ? '#facc15' : '#f43f5e',
+            { scale: gained >= 64 ? 1.3 : 1.05 }
+          );
           stageRef.current?.triggerTrauma(0.2);
         } else {
           audioController.playClick();
@@ -198,6 +214,7 @@ export default function Neon2048Game({
     addRandomTile(fresh);
     gridRef.current = fresh;
     setMaxTile(2);
+    stageRef.current?.resetStyleRank();
     syncBoard3DRef.current();
     startWithCountdown();
   }, [addRandomTile, startWithCountdown]);
@@ -231,6 +248,17 @@ export default function Neon2048Game({
     });
   }, []);
 
+  const addScoreRef = useRef(addScore);
+  addScoreRef.current = addScore;
+  const slideBoardRef = useRef(slideBoard);
+  slideBoardRef.current = slideBoard;
+
+  useEffect(() => {
+    if (gameState === 'playing') {
+      syncBoard3DRef.current();
+    }
+  }, [gameState]);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -258,20 +286,24 @@ export default function Neon2048Game({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 4x4 3D Tabletop Base & 16 Tile Cube Meshes
+    // Build 4x4 Chamfered Luxury Obsidian Tabletop + Studio Arena Frame
+    const hangar = getResolvedHangarVisuals();
     const step = 1.48;
     const baseTray = new THREE.Mesh(
-      new THREE.BoxGeometry(6.5, 0.32, 6.5),
+      createRoundedBoxGeometry(6.65, 0.34, 6.65, 3, 0.12),
       new THREE.MeshPhysicalMaterial({
         color: 0x0f172a,
-        metalness: 0.8,
-        roughness: 0.25,
-        clearcoat: 0.85
+        metalness: 0.82,
+        roughness: 0.24,
+        clearcoat: 0.9
       })
     );
-    baseTray.position.y = 0.16;
+    baseTray.position.y = 0.17;
     baseTray.receiveShadow = true;
     stage.scene.add(baseTray);
+
+    const frame = buildStudioArenaFrame3D(7.1, 7.1, hangar.accentNum, 0.44, 0.34);
+    stage.scene.add(frame);
 
     const texCache = new Map<number, THREE.CanvasTexture>();
     const getTex = (val: number) => {
@@ -284,14 +316,17 @@ export default function Neon2048Game({
     };
 
     const cubeMeshes: THREE.Mesh[][] = [];
-    const cubeGeo = new THREE.BoxGeometry(1.28, 0.65, 1.28);
+    const cubeGeo = createRoundedBoxGeometry(1.28, 0.65, 1.28, 3, 0.13);
 
     for (let r = 0; r < 4; r++) {
       const rowMeshes: THREE.Mesh[] = [];
       for (let c = 0; c < 4; c++) {
-        const mat = new THREE.MeshStandardMaterial({
+        const mat = new THREE.MeshPhysicalMaterial({
+          map: getTex(2),
           roughness: 0.2,
-          metalness: 0.3
+          metalness: 0.32,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.12,
         });
         const m = new THREE.Mesh(cubeGeo, mat);
         m.position.set((c - 1.5) * step, 0.65, (r - 1.5) * step);
@@ -330,6 +365,49 @@ export default function Neon2048Game({
     };
     syncBoard3DRef.current();
 
+    // Active Skill: Quantum Purge clears all lowest-tier (2 & 4) tiles to rescue crowded boards!
+    stage.setOverdriveHandler(() => {
+      const b = gridRef.current.map((row) => [...row]);
+      let purged = 0;
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          if (b[r][c] === 2 || b[r][c] === 4) {
+            const tx = (c - 1.5) * step;
+            const tz = (r - 1.5) * step;
+            stage.debris.spawn(tx, 0.8, tz, 8, hangar.skill.accentNum, 7.5);
+            b[r][c] = 0;
+            purged++;
+          }
+        }
+      }
+      // Guarantee at least 1 tile remains if board became empty
+      if (b.flat().every((v) => v === 0)) {
+        b[1][1] = 8;
+      }
+      gridRef.current = b;
+      syncBoard3DRef.current();
+      const bonus = 120 + purged * 35;
+      addScoreRef.current(bonus);
+      stage.triggerImpactJuice({
+        x: 0,
+        y: 0.8,
+        z: 0,
+        colorHex: hangar.skill.accentNum,
+        trauma: 0.45,
+        chromatic: 0.65,
+        shockwaveRadius: 7.2,
+        debrisCount: 12,
+      });
+      stage.spawnFloatingText(
+        `QUANTUM PURGE (${purged}) +${bonus}!`,
+        0,
+        2.0,
+        0,
+        hangar.skill.accentHex,
+        { scale: 1.35 }
+      );
+    });
+
     const swipeStart = { x: 0, y: 0, active: false };
     const onPointerDown = (e: PointerEvent) => {
       swipeStart.x = e.clientX;
@@ -343,9 +421,9 @@ export default function Neon2048Game({
       const dy = e.clientY - swipeStart.y;
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
       if (Math.abs(dx) > Math.abs(dy)) {
-        slideBoard(dx > 0 ? 'right' : 'left');
+        slideBoardRef.current(dx > 0 ? 'right' : 'left');
       } else {
-        slideBoard(dy > 0 ? 'down' : 'up');
+        slideBoardRef.current(dy > 0 ? 'down' : 'up');
       }
     };
     container.addEventListener('pointerdown', onPointerDown);
@@ -373,23 +451,23 @@ export default function Neon2048Game({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [slideBoard]);
+  }, []);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-rose-500/20 select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+      <div className="pointer-events-none absolute left-3.5 top-3.5 z-10">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-rose-400">
             <Grid className="w-3.5 h-3.5" /> KUBUS TERTINGGI: {maxTile}
           </span>
           <span aria-hidden="true">·</span>
           <span>SKOR: <strong className="text-white">{score}</strong></span>
-        </div>
-
-        <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-2 text-xs text-amber-400 font-semibold">
-          <Sparkles className="w-3.5 h-3.5" /> TARGET: 2048
+          <span aria-hidden="true">·</span>
+          <span className="flex items-center gap-1 text-amber-400 font-semibold">
+            <Sparkles className="w-3.5 h-3.5" /> TARGET 2048
+          </span>
         </div>
       </div>
 

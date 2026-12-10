@@ -347,6 +347,29 @@ export default function WorldBoxGame({ onGameOver, onScoreUpdate, highScore }: G
     const renderer3D = new WorldBoxRenderer3D(stage.scene);
     renderer3DRef.current = renderer3D;
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      engine.state.units.slice(0, 10).forEach((u) => {
+        engine.blessUnitById(u.id);
+      });
+      addScore(350);
+      stage.triggerImpactJuice({
+        x: 0,
+        y: 2.0,
+        z: 0,
+        colorHex: 0xfacc15,
+        hitStopSec: 0.045,
+        trauma: 0.42,
+        chromatic: 0.5,
+        fovKick: 4,
+        shockwaveRadius: 9.5,
+        debrisCount: 14
+      });
+      stage.spawnFloatingText('DIVINE GOLDEN AGE +350!', 0, 4.5, 0, '#facc15', { scale: 1.4 });
+      audioController.playLevelUp();
+      syncHudSnapshot();
+    });
+
     const raycastTile = (clientX: number, clientY: number) => {
       const rect = stage.renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
@@ -519,7 +542,7 @@ export default function WorldBoxGame({ onGameOver, onScoreUpdate, highScore }: G
       stage.dispose();
       stageRef.current = null;
     };
-  }, [gameStateRef, syncHudSnapshot]);
+  }, [addScore, gameStateRef, syncHudSnapshot]);
 
   const activeTools = GOD_POWERS_CATALOG.filter((t) => t.category === activeCategory);
   const currentToolInfo = GOD_POWERS_CATALOG.find((t) => t.id === selectedTool) || GOD_POWERS_CATALOG[0];

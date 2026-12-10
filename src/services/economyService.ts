@@ -334,7 +334,7 @@ export const economyService = {
         if (prof.coins < GACHA_COST) {
           return { success: false, message: 'Saldo koin tidak mencukupi untuk menarik Gacha (50 koin).' };
         }
-        const pool = Object.values(SERVER_SHOP_CATALOG).filter(item => item.active && item.type !== 'consumable');
+        const pool = Object.values(SERVER_SHOP_CATALOG).filter(item => item.active && (item.type === 'avatar' || item.type === 'theme'));
         const chosen = pool[Math.floor(Math.random() * pool.length)];
         const remainingCoins = saveLocalCoins(prof.coins - GACHA_COST);
         return {

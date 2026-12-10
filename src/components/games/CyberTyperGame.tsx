@@ -14,7 +14,8 @@ import {
   createHoloLabelSprite3D,
   updateHoloLabelSprite3D,
   LaserBeamPool3D,
-  dampValue
+  dampValue,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Keyboard, Shield, Zap } from 'lucide-react';
 
@@ -238,7 +239,10 @@ export default function CyberTyperGame({
       transparent: true,
       opacity: 0.42
     });
-    const firewallBar = new THREE.Mesh(new THREE.BoxGeometry(12.4, 0.45, 0.14), barrierMat);
+    const firewallBar = new THREE.Mesh(
+      createRoundedBoxGeometry(12.4, 0.45, 0.14, 0.04, 2),
+      barrierMat
+    );
     firewallBar.position.set(0, 0.25, 4.7);
     stage.scene.add(firewallBar);
 
@@ -301,6 +305,23 @@ export default function CyberTyperGame({
     releaseSingleDroneRef.current = (d) => {
       dronePool.releaseItem(d);
     };
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const active = [...dronesRef.current];
+      let bonus = 150;
+      for (const d of active) {
+        fireLaserRef.current(d.x, d.z, true);
+        stage.particles.burst(d.x, 0.75, d.z, 26, 0x10b981, 9);
+        stage.triggerShockwave(d.x, 0.08, d.z, 0x22c55e, 3.2, 0.4);
+        bonus += d.word.length * 15;
+        dronePool.releaseItem(d);
+      }
+      dronesRef.current = [];
+      syncHudDrones();
+      addScore(bonus);
+      stage.spawnFloatingText(`EMP WORD WIPE +${bonus}!`, 0, 1.8, 0, '#4ade80', { scale: 1.3 });
+    });
 
     stage.startLoop((dt, elapsed) => {
       const st = typerRef.current;
@@ -376,7 +397,7 @@ export default function CyberTyperGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-emerald-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-emerald-400">
             <Keyboard className="w-3.5 h-3.5" /> SKOR: {score}

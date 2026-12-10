@@ -6,7 +6,8 @@ import {
   ThreeStageController,
   CameraPreset3D,
   QualityLevel3D,
-  createStoneCathedralMaps
+  createStoneCathedralMaps,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { audioController } from '../../sdk/audioController';
 import { screenShake } from '../../utils/screenShake';
@@ -370,12 +371,12 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
       roughness: 0.85,
       metalness: 0.06
     });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(28, 12, 0.8), wallMat);
+    const backWall = new THREE.Mesh(createRoundedBoxGeometry(28, 12, 0.8, 0.18, 2), wallMat);
     backWall.position.set(0, 5.5, -9.5);
     backWall.receiveShadow = true;
     cathedralGroup.add(backWall);
 
-    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.8, 12, 28), wallMat);
+    const sideWall = new THREE.Mesh(createRoundedBoxGeometry(0.8, 12, 28, 0.18, 2), wallMat);
     sideWall.position.set(-9.5, 5.5, 0);
     sideWall.receiveShadow = true;
     cathedralGroup.add(sideWall);
@@ -397,7 +398,7 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
       metalness: 0.35,
       clearcoat: 0.8
     });
-    const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.34, 9.6), frameMat);
+    const boardFrame = new THREE.Mesh(createRoundedBoxGeometry(9.6, 0.34, 9.6, 0.12, 3), frameMat);
     boardFrame.position.y = 0;
     boardFrame.receiveShadow = true;
     boardFrame.castShadow = true;
@@ -424,7 +425,7 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
     const squaresGroup = new THREE.Group();
     scene.add(squaresGroup);
 
-    const squareGeo = new THREE.BoxGeometry(0.98, 0.06, 0.98);
+    const squareGeo = createRoundedBoxGeometry(0.98, 0.06, 0.98, 0.02, 2);
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const isLight = (r + c) % 2 === 0;
@@ -832,6 +833,14 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
       renderer.compile(scene, camera);
     }
 
+    stage.setOverdriveHandler(() => {
+      setSpellEnergy((prev) => Math.min(100, prev + 50));
+      setComboMultiplier((prev) => Math.min(8, prev + 1));
+      scoreValRef.current += 180;
+      updateScore(scoreValRef.current);
+      stage.spawnFloatingText('ARCANE SURGE +50 SP!', 0, 1.85, 0, '#f59e0b', { scale: 1.3 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       const isPlaying = (gameStateRef.current as string)?.toLowerCase() === 'playing';
 
@@ -977,7 +986,7 @@ export default function WizardChess3DGame({ onScoreUpdate, onGameOver, highScore
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing touch-none" />
 
       {/* Top Wrapping Status & Score HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-3">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-3 pr-28 sm:pr-32">
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-3 px-3 py-2 rounded-xl bg-zinc-950/90 border border-amber-500/25 text-zinc-100 max-w-full">
           <div className="flex items-center gap-2 shrink-0">
             <Crown className="w-4 h-4 text-amber-400 shrink-0" />

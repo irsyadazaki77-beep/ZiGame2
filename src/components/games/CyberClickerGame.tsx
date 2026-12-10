@@ -215,6 +215,19 @@ export default function CyberClickerGame({
     stage.scene.add(satInstanced);
     const dummyMat = new THREE.Matrix4();
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const r = reactorRef.current;
+      const burst = Math.max(120, r.clickPower * 18 + r.satellites * 25);
+      r.credits += burst;
+      r.pulseScale = 1.65;
+      r.spinBoost = 12.0;
+      setEnergyCredits(r.credits);
+      addScore(burst);
+      stage.particles.burst(0, 1.65, 0, 36, 0x38bdf8, 9.5);
+      stage.spawnFloatingText(`CORE OVERCLOCK +${burst}!`, 0, 2.5, 0, '#38bdf8', { scale: 1.3 });
+    });
+
     stage.startLoop((dt, elapsed) => {
       const r = reactorRef.current;
       r.pulseScale = THREE.MathUtils.damp(r.pulseScale, 1.0, 10, dt);
@@ -270,7 +283,7 @@ export default function CyberClickerGame({
         onPointerDown={pulseCore}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-indigo-400">
             <Cpu className="w-3.5 h-3.5" /> ENERGI: {energyCredits}

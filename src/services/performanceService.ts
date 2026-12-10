@@ -71,13 +71,50 @@ class PerformanceService {
     this.settings = this.loadOrDetect();
     this.applyToDOM();
     this.setupVisibilityListener();
+    this.setupBatteryAndMotionListeners();
+  }
+
+  public getDeviceProfile() {
+    if (typeof window === 'undefined') {
+      return {
+        isMobile: false,
+        isTablet: false,
+        isTouch: false,
+        isLandscape: true,
+        saveData: false,
+        tier: this.settings.tier,
+      };
+    }
+    const ua = navigator.userAgent || '';
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const w = window.innerWidth || 1024;
+    const h = window.innerHeight || 768;
+    const minDim = Math.min(w, h);
+    const maxDim = Math.max(w, h);
+    const isMobile = /Android|iPhone|iPod|Mobile/i.test(ua) || (isTouch && minDim <= 540);
+    const isTablet = !isMobile && (/iPad|Tablet/i.test(ua) || (isTouch && minDim > 540 && maxDim <= 1366));
+    const saveData = Boolean((navigator as any).connection?.saveData);
+    return {
+      isMobile,
+      isTablet,
+      isTouch,
+      isLandscape: w >= h,
+      saveData,
+      tier: this.settings.tier,
+    };
   }
 
   public getAdaptiveDPR(maxDpr?: number): number {
     if (typeof window === 'undefined') return 1;
     const rawDpr = window.devicePixelRatio || 1;
-    const cap = maxDpr !== undefined ? maxDpr : (this.settings.dprCap || 1.0);
-    return Math.min(rawDpr, cap);
+    if (maxDpr !== undefined) {
+      return Math.min(rawDpr, maxDpr);
+    }
+    const baseCap = this.settings.dprCap || 1.0;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isMobilePhone = /Android|iPhone|iPod|Mobile/i.test(ua);
+    const mobileSafeCap = isMobilePhone ? Math.min(baseCap, 1.5) : baseCap;
+    return Math.min(rawDpr, mobileSafeCap);
   }
 
   public getFastSettings(): Readonly<PerformanceSettings> {
@@ -241,16 +278,65 @@ class PerformanceService {
     });
   }
 
+  private setupBatteryAndMotionListeners(): void {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    const nav = navigator as any;
+    if (typeof nav.getBattery === 'function') {
+      nav
+        .getBattery()
+        .then((battery: any) => {
+          if (!battery) return;
+          const evaluateBattery = () => {
+            if (!this.settings.autoDetect) return;
+            const criticalBattery = !battery.charging && typeof battery.level === 'number' && battery.level <= 0.18;
+            if (criticalBattery && !this.settings.batterySaver) {
+              this.settings = {
+                ...this.settings,
+                batterySaver: true,
+                targetFps: 30,
+                particlesMultiplier: 0.25,
+                enableGlow: false,
+                enableBlur: false,
+                enableShadows: false,
+                dprCap: 1.0,
+              };
+              this.saveAndNotify();
+            } else if (battery.charging && this.settings.batterySaver && this.settings.tier !== 'low') {
+              const preset = TIER_PRESETS[this.settings.tier];
+              this.settings = {
+                ...this.settings,
+                batterySaver: false,
+                ...preset,
+              };
+              this.saveAndNotify();
+            }
+          };
+          evaluateBattery();
+          battery.addEventListener?.('levelchange', evaluateBattery);
+          battery.addEventListener?.('chargingchange', evaluateBattery);
+        })
+        .catch(() => {});
+    }
+  }
+
   private detectHardwareTier(): PerformanceTier {
     if (typeof window === 'undefined') return 'medium';
 
     try {
       const concurrency = navigator.hardwareConcurrency || 4;
       const deviceMemory = (navigator as any).deviceMemory || 4;
+      const saveData = Boolean((navigator as any).connection?.saveData);
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
-      if (concurrency <= 2 || deviceMemory <= 2) {
+      if (concurrency <= 2 || deviceMemory <= 2 || saveData) {
         return 'low';
+      }
+
+      if (reducedMotion) {
+        return 'medium';
       }
 
       if (isMobile) {

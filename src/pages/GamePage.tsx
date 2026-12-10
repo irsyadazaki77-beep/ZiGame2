@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useRef, useCallback, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { GameStats, PlayerProfile, DailyMission } from '../types';
 
@@ -7,6 +7,8 @@ import { GAME_REGISTRY } from '../config/gameRegistry';
 import { competitiveService } from '../services/competitiveService';
 import { friendChallengeService, FriendChallenge } from '../services/friendChallengeService';
 import { economyService } from '../services/economyService';
+import { inputManager } from '../services/inputService';
+import { progressionService } from '../services/progressionService';
 
 import { useGameAudio } from '../hooks/useGameAudio';
 import { useGameDisplayMode } from '../hooks/useGameDisplayMode';
@@ -22,8 +24,11 @@ import { GameHeroCanvas } from '../components/gamepage/GameHeroCanvas';
 import { GameHUDBar } from '../components/gamepage/GameHUDBar';
 import { GameNotFound } from '../components/gamepage/GameNotFound';
 import { FriendChallengeBanner } from '../components/gamepage/FriendChallengeBanner';
+import { LiveArenaOverlayHUD } from '../components/arena/LiveArenaOverlayHUD';
 import { MultiplayerRoom, multiplayerService } from '../services/multiplayerService';
-import { X } from 'lucide-react';
+import { realtimeArenaClient } from '../services/realtimeArenaClient';
+import { replayService } from '../services/replayService';
+import { Ghost, X } from 'lucide-react';
 
 const GamePageRightSidebar = lazy(() =>
   import('../components/gamepage/GamePageRightSidebar').then((m) => ({ default: m.GamePageRightSidebar }))
@@ -61,7 +66,8 @@ interface GamePageProps {
   profile: PlayerProfile;
   dailyMissions: DailyMission[];
   onScoreUpdate: (gameId: string, score: number) => void;
-  onGameOver: (gameId: string, score: number, sessionId?: string, sessionDuration?: number) => void;
+  onGameOver: (gameId: string, score: number, sessionId?: string, sessionDuration?: number, options?: { skipScoreSubmit?: boolean }) => void;
+  onUpdateProfile?: (updates: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => void;
 }
 
 const BACKGROUND_AMBIENTS = [
@@ -72,7 +78,7 @@ const BACKGROUND_AMBIENTS = [
   { id: 'cyan', name: 'Vapor Blue', class: 'from-cyan-950/40 via-zinc-950 to-zinc-950', color: '#06b6d4' },
 ];
 
-export default function GamePage({ games, profile, dailyMissions, onScoreUpdate, onGameOver }: GamePageProps) {
+export default function GamePage({ games, profile, dailyMissions, onScoreUpdate, onGameOver, onUpdateProfile }: GamePageProps) {
   const { gameId } = useParams<{ gameId: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -116,13 +122,24 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
   const lastMultiplayerSyncRef = useRef(0);
   const lastScoreRef = useRef(0);
 
-  // Wrapped Score Update with Challenge milestone detector & throttled 1v1 room sync
+  const [isGhostRaceEnabled, setIsGhostRaceEnabled] = useState(true);
+  const personalGhost = useMemo(
+    () => (activeGame ? replayService.getGhostRun(activeGame.id) : null),
+    [activeGame, sessionScore]
+  );
+
+  // Wrapped Score Update with Challenge milestone detector & throttled 1v1 / WebSocket Arena sync
   const handleScoreUpdateProxy = useCallback((gid: string, score: number) => {
     lastScoreRef.current = score;
-    if (activeChallenge || isCreateChallengeOpen) {
-      setSessionScore(score);
-    }
+    setSessionScore(score);
     onScoreUpdate(gid, score);
+
+    // Stream live score to WebSocket Live Arena / Party Room if active
+    const arenaSnap = realtimeArenaClient.getSnapshot();
+    if (arenaSnap.activeRoom && arenaSnap.activeRoom.gameId === gid) {
+      const styleRank = score >= 1500 ? 'S' : score >= 800 ? 'A' : score >= 350 ? 'B' : score >= 120 ? 'C' : 'D';
+      realtimeArenaClient.sendScoreUpdate(score, Math.floor(score / 100), styleRank, false);
+    }
 
     if (activeRoom) {
       const now = performance.now();
@@ -141,11 +158,30 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
       haptics.trigger('success');
       showToast('🎯 Target Terlewati!', `Kamu berhasil mengalahkan target skor ${activeChallenge.targetScore.toLocaleString()}!`, 'success', '🏆');
     }
-  }, [activeChallenge, isCreateChallengeOpen, activeRoom, roomRole, onScoreUpdate, showToast]);
+  }, [activeChallenge, activeRoom, roomRole, onScoreUpdate, showToast]);
 
-  // Wrapped Game Over with Challenge result check
-  const handleGameOverProxy = useCallback((gid: string, score: number, sessionId?: string, sessionDuration?: number) => {
-    onGameOver(gid, score, sessionId, sessionDuration);
+  // Wrapped Game Over with Challenge result check and 1v1 / WebSocket Arena completion sync
+  const handleGameOverProxy = useCallback((
+    gid: string,
+    score: number,
+    sessionId?: string,
+    sessionDuration?: number,
+    options?: { skipScoreSubmit?: boolean }
+  ) => {
+    inputManager.releaseAllActions();
+    onGameOver(gid, score, sessionId, sessionDuration, options);
+
+    const arenaSnap = realtimeArenaClient.getSnapshot();
+    if (arenaSnap.activeRoom && arenaSnap.activeRoom.gameId === gid) {
+      const styleRank = score >= 1500 ? 'S' : score >= 800 ? 'A' : score >= 350 ? 'B' : score >= 120 ? 'C' : 'D';
+      realtimeArenaClient.sendScoreUpdate(score, Math.floor(score / 100), styleRank, true);
+    }
+
+    if (activeRoom) {
+      multiplayerService.syncScore(activeRoom.code, roomRole, score, true).then((updated) => {
+        if (updated) setActiveRoom(updated);
+      }).catch(() => {});
+    }
 
     if (activeChallenge) {
       friendChallengeService.recordChallengeAttempt(activeChallenge.id, score);
@@ -154,7 +190,7 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
         finalScore: score
       });
     }
-  }, [activeChallenge, onGameOver]);
+  }, [activeChallenge, activeRoom, roomRole, onGameOver]);
 
   const {
     key,
@@ -194,12 +230,32 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
     showToast('Tantangan Diterima!', `Kalahkan skor ${incomingChallenge.targetScore.toLocaleString()} dari ${incomingChallenge.challengerName}`, 'info', '⚔️');
   };
 
-  // Handle claim bounty
+  // Handle claim bounty with authoritative verification & profile credit
   const handleClaimChallengeBounty = async () => {
     if (!challengeResultData) return;
     const { challenge } = challengeResultData;
-    await economyService.claimReward(challenge.id, 'challenge');
-    showToast('Bounty Diklaim!', `+${challenge.bountyCoins} Koin & +${challenge.bountyXp} XP berhasil ditambahkan!`, 'success', '💰');
+    const res = await economyService.claimReward(challenge.id, 'challenge', profile.name);
+    if (!res.success) {
+      showToast('Klaim Gagal', res.message || 'Gagal memproses klaim bounty tantangan.', 'error');
+      return;
+    }
+
+    const awardedCoins = typeof res.amount === 'number' ? res.amount : challenge.bountyCoins;
+    const awardedXp = typeof res.xp === 'number' ? res.xp : challenge.bountyXp;
+
+    if (onUpdateProfile) {
+      onUpdateProfile((prev) => {
+        const nextXp = (prev.xp || 0) + awardedXp;
+        return {
+          ...prev,
+          coins: typeof res.newBalance === 'number' ? res.newBalance : prev.coins + awardedCoins,
+          xp: nextXp,
+          level: progressionService.calculateLevel(nextXp).level
+        };
+      });
+    }
+
+    showToast('Bounty Diklaim!', `+${awardedCoins} Koin & +${awardedXp} XP berhasil ditambahkan!`, 'success', '💰');
   };
 
   // Page State
@@ -208,6 +264,11 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
   const [mobileTab, setMobileTab] = useState<'game' | 'community'>('game');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [showNavDrawer, setShowNavDrawer] = useState(false);
+
+  // Release any active touch/keyboard actions when switching games or opening cabinet settings
+  useEffect(() => {
+    inputManager.releaseAllActions();
+  }, [gameId, isSettingsOpen]);
 
   const [bgAmbient, setBgAmbient] = useState(() => {
     const defaultColor = profile.colorTheme || '#6366f1';
@@ -238,7 +299,7 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
   return (
     <div 
       ref={containerRef}
-      className={`relative w-full flex-1 min-h-0 h-full overflow-hidden flex flex-col bg-gradient-to-b ${currentAmbient.class} text-zinc-100 font-sans select-none`}
+      className="relative w-full flex-1 min-h-0 h-full overflow-hidden flex flex-col bg-[#090b10] text-zinc-100 font-sans select-none"
       id="arcade-gamepage-root"
     >
       {/* Boss Mode Overlay Screen */}
@@ -374,6 +435,46 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
           }`}
           id="center-game-viewport"
         >
+          {/* WebSocket Live Arena / Party Room HUD */}
+          <LiveArenaOverlayHUD currentGameId={activeGame.id} />
+
+          {/* Ghost Race Personal Best Live Pace Strip */}
+          {personalGhost && isGhostRaceEnabled && (
+            <div
+              className="w-full max-w-5xl mb-1.5 px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs font-mono"
+              data-testid="ghost-race-pace-bar"
+            >
+              <div className="flex items-center gap-2 text-zinc-300">
+                <Ghost size={13} className="text-cyan-400" />
+                <span className="font-bold text-cyan-300">GHOST RACE PB</span>
+                <span className="text-zinc-600">·</span>
+                <span className="tabular-nums">
+                  Target: <strong className="text-white">{personalGhost.score.toLocaleString()}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className={sessionScore >= personalGhost.score ? 'text-emerald-400 font-bold' : 'text-amber-300'}>
+                  {sessionScore >= personalGhost.score
+                    ? `+${(sessionScore - personalGhost.score).toLocaleString()} REKOR BARU`
+                    : `-${(personalGhost.score - sessionScore).toLocaleString()} ke PB`}
+                </span>
+                <button
+                  onClick={() => navigate('/studio?tab=replays')}
+                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
+                >
+                  Replay 3D
+                </button>
+                <button
+                  onClick={() => setIsGhostRaceEnabled(false)}
+                  className="text-zinc-500 hover:text-white cursor-pointer"
+                  title="Sembunyikan Ghost Pace"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Active Friend Challenge HUD Banner */}
           {activeChallenge && (
             <FriendChallengeBanner
@@ -406,7 +507,7 @@ export default function GamePage({ games, profile, dailyMissions, onScoreUpdate,
                       <strong className="text-rose-400">{activeRoom.guest.score}</strong>
                     </>
                   ) : (
-                    <span className="text-amber-400 animate-pulse">Menunggu Lawan...</span>
+                    <span className="text-amber-400">Menunggu Lawan...</span>
                   )}
                 </span>
                 <button

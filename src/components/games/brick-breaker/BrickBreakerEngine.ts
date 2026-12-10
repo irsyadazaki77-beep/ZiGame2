@@ -8,6 +8,7 @@ import {
   LaserBeamPool3D,
   triggerMeshHitFlash
 } from '../../../utils/threeStage';
+import { buildHoverPaddle3D, createRoundedBoxGeometry } from '../../../utils/proceduralModels3D';
 import { gameFx } from '../../../utils/gameFx';
 import { disposeMaterial, disposeThreeScene } from '../../../utils/threeCleanup';
 import { solveBrickCollisionStepSync } from '../../../sdk/physicsWorkerController';
@@ -115,7 +116,7 @@ export class BrickBreakerEngine {
   private bossRingMesh: THREE.Mesh | null = null;
   private ballTrail: MotionRibbonPool3D | null = null;
   private laserPool: LaserBeamPool3D | null = null;
-  private sharedBrickGeo: THREE.BoxGeometry | null = null;
+  private sharedBrickGeo: THREE.BufferGeometry | null = null;
   private sharedCapsuleGeo: THREE.OctahedronGeometry | null = null;
   private sharedExtraBallGeo: THREE.SphereGeometry | null = null;
   private bricks: BrickEntity3D[] = [];
@@ -374,7 +375,7 @@ export class BrickBreakerEngine {
     this.bricks = [];
 
     if (!this.sharedBrickGeo) {
-      this.sharedBrickGeo = new THREE.BoxGeometry(1.55, 0.48, 0.65);
+      this.sharedBrickGeo = createRoundedBoxGeometry(1.55, 0.48, 0.65, 3, 0.11);
     }
 
     this.initBrickDataOnly();
@@ -382,10 +383,11 @@ export class BrickBreakerEngine {
       const mat = new THREE.MeshPhysicalMaterial({
         color: b.color,
         emissive: b.color,
-        emissiveIntensity: b.kind === 'explosive' ? 0.65 : b.kind === 'crystal' ? 0.75 : 0.35,
-        roughness: b.kind === 'armored' ? 0.12 : 0.2,
-        metalness: b.kind === 'armored' ? 0.85 : 0.35,
-        clearcoat: 0.85
+        emissiveIntensity: b.kind === 'explosive' ? 0.36 : b.kind === 'crystal' ? 0.42 : 0.14,
+        roughness: b.kind === 'armored' ? 0.18 : 0.24,
+        metalness: b.kind === 'armored' ? 0.85 : 0.32,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.12
       });
       const mesh = new THREE.Mesh(this.sharedBrickGeo, mat);
       mesh.position.set(b.x, 0.24, b.z);
@@ -793,7 +795,13 @@ export class BrickBreakerEngine {
       this.callbacks.onScoreUpdate?.(this.score);
     }
 
+    this.stage?.registerStyleAction(
+      hitBrick.kind === 'explosive' ? 95 : hitBrick.kind === 'crystal' ? 110 : 40 + this.combo * 5,
+      hitBrick.kind === 'explosive' ? 14 : 7,
+      this.combo >= 4 ? `BREAKER CHAIN x${this.combo}` : undefined
+    );
     this.stage?.particles.burst(hitBrick.x, 0.4, hitBrick.z, 20, hitBrick.color, 7.5);
+    this.stage?.debris.spawn(hitBrick.x, 0.35, hitBrick.z, hitBrick.kind === 'explosive' ? 12 : 6, hitBrick.color, 7.0);
     this.stage?.triggerShockwave(hitBrick.x, 0.08, hitBrick.z, hitBrick.color, 2.8, 0.36);
     this.stage?.spawnFloatingText(
       this.combo >= 3 ? `COMBO x${this.combo}! +${finalDelta}` : `+${finalDelta}`,
@@ -999,16 +1007,16 @@ export class BrickBreakerEngine {
     try {
       stage = new ThreeStageController({
         container,
-        backgroundColor: 0x090410,
-        fogColor: 0x090410,
-        fogDensity: 0.022,
+        backgroundColor: 0x0b0e17,
+        fogColor: 0x0b0e17,
+        fogDensity: 0.015,
         initialPreset: 'chase',
-        gridPrimaryColor: '#ec4899',
-        gridSecondaryColor: '#090410',
+        gridPrimaryColor: '#38bdf8',
+        gridSecondaryColor: '#111622',
         cameraPresets: {
-          chase: { position: [0, 9.8, 14.2], lookAt: [0, 0.2, 0.6], fov: 52 },
-          isometric: { position: [9.5, 12.5, 9.5], lookAt: [0, 0.3, -0.5], fov: 46 },
-          diorama: { position: [0, 16.8, 1.8], lookAt: [0, 0, -0.5], fov: 46 }
+          chase: { position: [0, 10.2, 14.4], lookAt: [0, 0.2, 0.4], fov: 46 },
+          isometric: { position: [9.8, 12.6, 9.8], lookAt: [0, 0.3, -0.5], fov: 44 },
+          diorama: { position: [0, 17.2, 1.8], lookAt: [0, 0, -0.5], fov: 44 }
         }
       });
     } catch {
@@ -1019,31 +1027,49 @@ export class BrickBreakerEngine {
     this.ballTrail = new MotionRibbonPool3D(stage.scene, {
       segments: 16,
       color: 0x38bdf8,
-      radius: 0.24,
+      radius: 0.22,
       decayRate: 4.2
     });
     this.laserPool = new LaserBeamPool3D(stage.scene, 6, 0xf43f5e);
 
-    // 3D Arena Side & Top Bumper Walls
+    // Architectural Dark Studio Beveled Bumper Walls + Subtle Accent Strip
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0xec4899,
-      emissive: 0xdb2777,
-      emissiveIntensity: 0.55,
-      roughness: 0.25
+      color: 0x1d2433,
+      metalness: 0.68,
+      roughness: 0.42
     });
-    const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.55, 14), wallMat);
-    wallL.position.set(-BRICK_ARENA_W - 0.2, 0.275, -0.5);
+    const accentRailMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+      roughness: 0.2
+    });
+    const wallL = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.54, 14.4, 3, 0.08), wallMat);
+    wallL.position.set(-BRICK_ARENA_W - 0.24, 0.27, -0.4);
+    wallL.castShadow = true;
     const wallR = wallL.clone();
-    wallR.position.x = BRICK_ARENA_W + 0.2;
+    wallR.position.x = BRICK_ARENA_W + 0.24;
     const wallTop = new THREE.Mesh(
-      new THREE.BoxGeometry(BRICK_ARENA_W * 2 + 0.6, 0.55, 0.25),
+      createRoundedBoxGeometry(BRICK_ARENA_W * 2 + 0.84, 0.54, 0.36, 3, 0.08),
       wallMat
     );
-    wallTop.position.set(0, 0.275, -7.4);
-    stage.scene.add(wallL, wallR, wallTop);
+    wallTop.position.set(0, 0.27, -7.45);
+    wallTop.castShadow = true;
+
+    const guideL = new THREE.Mesh(createRoundedBoxGeometry(0.06, 0.06, 13.8, 2, 0.02), accentRailMat);
+    guideL.position.set(-BRICK_ARENA_W - 0.04, 0.34, -0.4);
+    const guideR = guideL.clone();
+    guideR.position.x = BRICK_ARENA_W + 0.04;
+    const guideTop = new THREE.Mesh(
+      createRoundedBoxGeometry(BRICK_ARENA_W * 2 + 0.1, 0.06, 0.06, 2, 0.02),
+      accentRailMat
+    );
+    guideTop.position.set(0, 0.34, -7.25);
+
+    stage.scene.add(wallL, wallR, wallTop, guideL, guideR, guideTop);
 
     // Bottom Energy Shield Barrier Mesh (Visible when Shield Power-Up active)
-    const shieldGeo = new THREE.BoxGeometry(BRICK_ARENA_W * 2, 0.18, 0.18);
+    const shieldGeo = createRoundedBoxGeometry(BRICK_ARENA_W * 2, 0.18, 0.18, 2, 0.06);
     const shieldMat = new THREE.MeshBasicMaterial({
       color: 0xa855f7,
       transparent: true,
@@ -1091,63 +1117,40 @@ export class BrickBreakerEngine {
     this.bossGroup = bossGroup;
     this.bossRingMesh = bossRingMesh;
 
-    // Multi-part 3D Magnetic Paddle Group
-    const paddleGroup = new THREE.Group();
-    const paddleCore = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.42, 0.52),
-      new THREE.MeshPhysicalMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.55,
-        metalness: 0.7,
-        roughness: 0.2,
-        clearcoat: 0.9
-      })
-    );
-    paddleCore.position.y = 0.21;
-    paddleCore.castShadow = true;
-
-    const capMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      metalness: 0.85,
-      roughness: 0.45
-    });
-    const capGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.44, 12);
-    const capL = new THREE.Mesh(capGeo, capMat);
-    capL.position.set(-1.15, 0.22, 0);
-    const capR = capL.clone();
-    capR.position.x = 1.15;
-
-    const stripMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.9, 0.1, 0.56),
-      new THREE.MeshStandardMaterial({
-        color: 0x22d3ee,
-        emissive: 0x22d3ee,
-        emissiveIntensity: 0.95,
-        roughness: 0.1
-      })
-    );
-    stripMesh.position.set(0, 0.24, 0);
-
-    paddleGroup.add(paddleCore, capL, capR, stripMesh);
+    // Multi-part Composite 3D Magnetic Hover-Paddle (proceduralModels3D)
+    const paddleGroup = buildHoverPaddle3D(2.4, 0x38bdf8, 0x22d3ee).group;
     paddleGroup.position.set(this.state.paddleX, 0, BRICK_PADDLE_Z);
     stage.scene.add(paddleGroup);
     this.paddleGroup = paddleGroup;
 
-    // 3D Energy Ball
+    // 3D Clearcoat Plasma Energy Ball
     const ballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 16, 16),
-      new THREE.MeshStandardMaterial({
+      new THREE.SphereGeometry(0.32, 18, 18),
+      new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         emissive: 0xf43f5e,
-        emissiveIntensity: 0.95,
-        roughness: 0.1
+        emissiveIntensity: 1.15,
+        roughness: 0.08,
+        metalness: 0.25,
+        clearcoat: 1.0
       })
     );
     ballMesh.position.set(this.state.ballX, 0.32, this.state.ballZ);
     ballMesh.castShadow = true;
     stage.scene.add(ballMesh);
     this.ballMesh = ballMesh;
+
+    // Overdrive Ultimate: Plasma Fireball + Energy Shield + Multi-Ball Surge
+    stage.setOverdriveHandler(() => {
+      this.applyPowerUp('fireball');
+      this.applyPowerUp('shield');
+      this.applyPowerUp('multiball');
+      this.score += 200;
+      this.callbacks.onScoreAdd?.(200);
+      this.lastReportedScore = this.score;
+      this.callbacks.onScoreUpdate?.(this.score);
+      stage.spawnFloatingText('HYPER BREAKER +200!', this.state.paddleX, 1.5, BRICK_PADDLE_Z, '#facc15', { scale: 1.35 });
+    });
 
     this.rebuildBricks();
 

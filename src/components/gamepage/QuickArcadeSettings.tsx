@@ -623,8 +623,8 @@ export const QuickArcadeSettings: React.FC<QuickArcadeSettingsProps> = React.mem
 
         {/* Footer */}
         <div className="px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] border-t border-white/[0.06] bg-[#0c0f17] flex items-center justify-between">
-          <span className="text-[9px] font-mono text-zinc-600 uppercase">ZiGame Cabinet OS v2.0</span>
-          <span className="text-[9px] font-mono text-indigo-500/60 font-bold uppercase tracking-wider">RETRO ARCADE</span>
+          <span className="text-[9px] font-mono text-zinc-500 uppercase">ZiGame Cabinet OS v3.0</span>
+          <span className="text-[9px] font-mono text-cyan-400/80 font-bold uppercase tracking-wider">SEASON 3 NEON AA</span>
         </div>
       </div>
     </div>

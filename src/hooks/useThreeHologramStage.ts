@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import {
   ThreeStageController,
   CameraPreset3D,
-  QualityLevel3D
+  QualityLevel3D,
+  createRoundedBoxGeometry,
 } from '../utils/threeStage';
+import { applyHangarLoadoutToGroup } from '../utils/hangarRuntime3D';
 
 export interface UseThreeHologramStageOptions {
   /** Source canvas Ref whose 2D context is textured onto the 3D holographic diorama board */
@@ -111,6 +113,10 @@ export function useThreeHologramStage({
 
     controllerRef.current = ctrl;
     setQuality(ctrl.getQualityLevel());
+    ctrl.setOverdriveHandler(() => {
+      ctrl.particles.burst(0, 0.85, 0, 36, accentColor, 9.5, 1.2, 10);
+      ctrl.triggerShockwave(0, 0.12, 0, undefined, 7.5, 0.5);
+    });
 
     const boardW = 9.6 * boardAspect;
     const boardD = 9.6;
@@ -141,7 +147,7 @@ export function useThreeHologramStage({
 
     // 1. Primary Sloped Armored Base Pedestal
     const baseMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(boardW + 0.9, 0.42, boardD + 0.9),
+      createRoundedBoxGeometry(boardW + 0.9, 0.42, boardD + 0.9, 3, 0.1),
       chassisMat
     );
     baseMesh.position.y = 0.21;
@@ -151,7 +157,7 @@ export function useThreeHologramStage({
 
     // 2. Secondary Inner Metallic Frame Bezel
     const bezelMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(boardW + 0.36, 0.52, boardD + 0.36),
+      createRoundedBoxGeometry(boardW + 0.36, 0.52, boardD + 0.36, 3, 0.08),
       trimMat
     );
     bezelMesh.position.y = 0.28;
@@ -159,12 +165,12 @@ export function useThreeHologramStage({
     dioramaGroup.add(bezelMesh);
 
     // 3, 4, 5, 6. Glowing Neon Perimeter Rails (North, South, East, West)
-    const railH = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.5, 0.12, 0.12), neonMat);
+    const railH = new THREE.Mesh(createRoundedBoxGeometry(boardW + 0.5, 0.12, 0.12, 2, 0.03), neonMat);
     railH.position.set(0, 0.56, -(boardD * 0.5 + 0.18));
     const railSouth = railH.clone();
     railSouth.position.z = boardD * 0.5 + 0.18;
 
-    const railV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, boardD + 0.5), neonMat);
+    const railV = new THREE.Mesh(createRoundedBoxGeometry(0.12, 0.12, boardD + 0.5, 2, 0.03), neonMat);
     railV.position.set(-(boardW * 0.5 + 0.18), 0.56, 0);
     const railEast = railV.clone();
     railEast.position.x = boardW * 0.5 + 0.18;
@@ -186,6 +192,7 @@ export function useThreeHologramStage({
       cap.position.set(cx, 0.76, cz);
       dioramaGroup.add(pylon, cap);
     });
+    applyHangarLoadoutToGroup(dioramaGroup);
 
     // 8. Live Textured 3D Holographic Display Surface
     const canvasTex = new THREE.CanvasTexture(srcCanvas);

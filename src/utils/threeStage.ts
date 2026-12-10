@@ -10,6 +10,14 @@ import { performanceService } from '../services/performanceService';
 import type { PerformanceSettings } from '../types';
 import { disposeThreeScene } from './threeCleanup';
 import { audioController } from '../sdk/audioController';
+import { haptics } from './haptics';
+import { buildContactShadowPlane3D, createRoundedBoxGeometry } from './proceduralModels3D';
+export { createRoundedBoxGeometry };
+import {
+  getResolvedHangarVisuals,
+  activeSkillBus,
+  type ActiveSkillId,
+} from './hangarRuntime3D';
 
 let rectAreaUniformsInitialized = false;
 let sharedRoomEnvironment: RoomEnvironment | null = null;
@@ -25,6 +33,43 @@ function getSharedRoomEnvironment(): RoomEnvironment {
     sharedRoomEnvironment = new RoomEnvironment();
   }
   return sharedRoomEnvironment;
+}
+
+/**
+ * Ultra-fast (<0.2ms) procedural studio environment map for software WebGL
+ * (avoids multi-second CPU PMREM mipmap blur while preserving crisp PBR metal reflections).
+ */
+function createLightweightStudioEnvTexture(): THREE.DataTexture {
+  const width = 64;
+  const height = 32;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const v = y / (height - 1); // 0 = bottom, 1 = zenith
+    for (let x = 0; x < width; x++) {
+      const u = x / (width - 1);
+      // High-contrast AAA dark studio environment with dual key/rim softboxes & warm/cool horizon fill
+      const zenith = Math.pow(Math.max(0, v), 1.25);
+      const keySoftbox = Math.exp(-Math.pow((u - 0.26) * 4.6, 2) - Math.pow((v - 0.76) * 4.0, 2));
+      const coolSoftbox = Math.exp(-Math.pow((u - 0.76) * 4.8, 2) - Math.pow((v - 0.7) * 4.2, 2));
+      const fillStrip = Math.exp(-Math.pow((u - 0.5) * 3.2, 2) - Math.pow((v - 0.88) * 5.0, 2)) * 0.55;
+      const horizonBand = Math.exp(-Math.pow((v - 0.48) * 5.5, 2)) * 0.52;
+      const r = Math.min(255, Math.round(34 + zenith * 58 + keySoftbox * 235 + coolSoftbox * 115 + fillStrip * 180 + horizonBand * 96));
+      const g = Math.min(255, Math.round(40 + zenith * 68 + keySoftbox * 226 + coolSoftbox * 175 + fillStrip * 190 + horizonBand * 112));
+      const b = Math.min(255, Math.round(54 + zenith * 88 + keySoftbox * 210 + coolSoftbox * 235 + fillStrip * 215 + horizonBand * 142));
+      const idx = (y * width + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
@@ -74,16 +119,16 @@ export const CYBERPUNK_SKY_DOME_SHADER = {
       float horizonBlend = pow(1.0 - clamp(h, 0.0, 1.0), 2.35);
       vec3 col = mix(uTopColor, uHorizonColor, horizonBlend);
 
-      // Subtle flowing cyberpunk aurora energy bands along mid-sky
+      // Restrained atmospheric ribbon along mid-sky
       float az = atan(dir.z, dir.x);
-      float wave1 = sin(az * 3.0 + uTime * 0.28 + h * 5.0) * 0.5 + 0.5;
-      float wave2 = sin(az * 5.0 - uTime * 0.19 + h * 7.5) * 0.5 + 0.5;
-      float auroraMask = smoothstep(0.03, 0.28, h) * smoothstep(0.68, 0.22, h);
-      col += uAccentColor * (wave1 * wave2) * auroraMask * 0.18;
+      float wave1 = sin(az * 2.5 + uTime * 0.18 + h * 4.0) * 0.5 + 0.5;
+      float wave2 = sin(az * 4.0 - uTime * 0.14 + h * 6.0) * 0.5 + 0.5;
+      float auroraMask = smoothstep(0.04, 0.30, h) * smoothstep(0.65, 0.22, h);
+      col += uAccentColor * (wave1 * wave2) * auroraMask * 0.08;
 
-      // Horizon atmospheric glow rim
-      float rim = exp(-abs(h - 0.02) * 14.0);
-      col += uAccentColor * rim * 0.22;
+      // Soft architectural horizon gradient rim
+      float rim = exp(-abs(h - 0.02) * 12.0);
+      col += uAccentColor * rim * 0.11;
 
       // Crisp procedural starfield in upper hemisphere
       if (h > 0.12) {
@@ -204,58 +249,58 @@ export interface StudioAtmosphereConfig3D {
 export const STUDIO_ATMOSPHERES_3D: Record<StudioAtmosphere3D, StudioAtmosphereConfig3D> = {
   'cyber-neon': {
     id: 'cyber-neon',
-    label: 'Cyber Neon',
-    hemiSky: 0x38bdf8,
-    hemiGround: 0x050811,
-    keyColor: 0xfffbeb,
-    rimColor: 0xc084fc,
-    accentColor: 0x22d3ee,
-    exposure: 0.94,
-    bloomStrength: 0.36,
+    label: 'Studio Gelap',
+    hemiSky: 0xdbeafe,
+    hemiGround: 0x111520,
+    keyColor: 0xfff8ef,
+    rimColor: 0x7dd3fc,
+    accentColor: 0x38bdf8,
+    exposure: 1.12,
+    bloomStrength: 0.18,
   },
   'synthwave-sunset': {
     id: 'synthwave-sunset',
-    label: 'Synthwave',
-    hemiSky: 0xf43f5e,
-    hemiGround: 0x110e2b,
-    keyColor: 0xfde68a,
-    rimColor: 0x22d3ee,
-    accentColor: 0xf43f5e,
-    exposure: 0.96,
-    bloomStrength: 0.42,
+    label: 'Senja Studio',
+    hemiSky: 0xfde2e4,
+    hemiGround: 0x161224,
+    keyColor: 0xfff1d6,
+    rimColor: 0xfda4af,
+    accentColor: 0xf472b6,
+    exposure: 1.1,
+    bloomStrength: 0.22,
   },
   'emerald-matrix': {
     id: 'emerald-matrix',
-    label: 'Matrix Bio',
-    hemiSky: 0x10b981,
-    hemiGround: 0x021712,
-    keyColor: 0xecfccb,
-    rimColor: 0x06b6d4,
-    accentColor: 0x10b981,
-    exposure: 0.94,
-    bloomStrength: 0.38,
+    label: 'Zamrud Studio',
+    hemiSky: 0xd1fae5,
+    hemiGround: 0x0c1916,
+    keyColor: 0xf7fee7,
+    rimColor: 0x5eead4,
+    accentColor: 0x34d399,
+    exposure: 1.1,
+    bloomStrength: 0.2,
   },
   'solar-flare': {
     id: 'solar-flare',
-    label: 'Solar Flare',
-    hemiSky: 0xf59e0b,
-    hemiGround: 0x120f0d,
-    keyColor: 0xfef3c7,
-    rimColor: 0xef4444,
+    label: 'Kuning Hangat',
+    hemiSky: 0xfef3c7,
+    hemiGround: 0x191410,
+    keyColor: 0xfffbeb,
+    rimColor: 0xfbbf24,
     accentColor: 0xf59e0b,
-    exposure: 0.98,
-    bloomStrength: 0.4,
+    exposure: 1.12,
+    bloomStrength: 0.22,
   },
   'abyssal-void': {
     id: 'abyssal-void',
-    label: 'Abyssal Void',
-    hemiSky: 0x6366f1,
-    hemiGround: 0x050811,
-    keyColor: 0xe0f2fe,
-    rimColor: 0xa855f7,
+    label: 'Obsidian Malam',
+    hemiSky: 0xc7d2fe,
+    hemiGround: 0x0b0e17,
+    keyColor: 0xf1f5f9,
+    rimColor: 0xa5b4fc,
     accentColor: 0x818cf8,
-    exposure: 0.92,
-    bloomStrength: 0.4,
+    exposure: 1.08,
+    bloomStrength: 0.2,
   },
 };
 
@@ -292,6 +337,10 @@ export interface StyleSnapshot3D {
   overdriveCharge: number;
   overdriveReady: boolean;
   overdriveActive: boolean;
+  activeSkillId?: ActiveSkillId;
+  activeSkillLabel?: string;
+  activeSkillAccentHex?: string;
+  overdriveRemainingSec?: number;
 }
 
 export function computeStyleRank(points: number): {
@@ -387,6 +436,8 @@ export function detectSoftwareWebGL(): boolean {
   }
   try {
     const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
     const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null;
     if (!gl) {
       cachedIsSoftwareGl = true;
@@ -395,8 +446,10 @@ export function detectSoftwareWebGL(): boolean {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     cachedIsSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    if (!cachedIsSoftwareGl) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
     return cachedIsSoftwareGl;
   } catch {
     cachedIsSoftwareGl = true;
@@ -440,31 +493,55 @@ export function createCyberGridTexture(
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.fillStyle = bgHex;
+      // Architectural dark slate studio tile base (eliminates harsh neon wireframe glare)
+      const baseColor = new THREE.Color(bgHex);
+      baseColor.lerp(new THREE.Color('#131824'), 0.55);
+      const baseCss = `#${baseColor.getHexString()}`;
+      ctx.fillStyle = baseCss;
       ctx.fillRect(0, 0, 512, 512);
 
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
-      ctx.lineWidth = 1;
+      // Subtle stone/brushed-slate surface variation
+      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.032)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.0)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Clean architectural sub-tile seams with subtle bevel edge
       const step = 512 / subdivisions;
-      for (let i = 1; i < subdivisions; i++) {
-        const p = i * step;
-        ctx.beginPath();
-        ctx.moveTo(p, 0);
-        ctx.lineTo(p, 512);
-        ctx.moveTo(0, p);
-        ctx.lineTo(512, p);
-        ctx.stroke();
+      for (let i = 0; i < subdivisions; i++) {
+        for (let j = 0; j < subdivisions; j++) {
+          const x = i * step;
+          const y = j * step;
+          // Recessed dark seam
+          ctx.strokeStyle = 'rgba(2, 6, 14, 0.52)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
+          // Soft top-left chamfer catchlight
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + 3, y + step - 3);
+          ctx.lineTo(x + 3, y + 3);
+          ctx.lineTo(x + step - 3, y + 3);
+          ctx.stroke();
+        }
       }
 
+      // Whisper-quiet tinted primary seam & minimalist corner crosshair (never glaring)
+      ctx.save();
+      ctx.globalAlpha = 0.24;
       ctx.strokeStyle = primaryHex;
-      ctx.lineWidth = 4;
-      ctx.strokeRect(2, 2, 508, 508);
-
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(1.5, 1.5, 509, 509);
+      ctx.globalAlpha = 0.42;
       ctx.fillStyle = primaryHex;
-      ctx.fillRect(0, 0, 14, 14);
-      ctx.fillRect(498, 0, 14, 14);
-      ctx.fillRect(0, 498, 14, 14);
-      ctx.fillRect(498, 498, 14, 14);
+      ctx.fillRect(0, 0, 6, 6);
+      ctx.fillRect(506, 0, 6, 6);
+      ctx.fillRect(0, 506, 6, 6);
+      ctx.fillRect(506, 506, 6, 6);
+      ctx.restore();
       setBoundedCache(cachedGridCanvases, cacheKey, canvas, 24);
     }
   }
@@ -1523,6 +1600,9 @@ export class ThreeStageController {
   private lastQualityAdjustMs = 0;
   private autoDowngradedFrom: QualityLevel3D | null = null;
   private activeShadowMapSize = 1024;
+  private lastResizeW = 0;
+  private lastResizeH = 0;
+  private lastResizeDpr = 0;
   private resetLoopClock = false;
   private activeWeatherCount = 110;
   private ambientDustPoints: THREE.Points | null = null;
@@ -1574,6 +1654,13 @@ export class ThreeStageController {
   private overdriveActiveTimer = 0;
   private overdriveHandler: (() => void) | null = null;
   private lastSyncedRank: StyleRank3D = 'D';
+  private cameraBankTarget = 0;
+  private cameraBankCurrent = 0;
+  private cameraSpeedBoost = 0;
+  private feverPulse = 0;
+  private baseRimIntensity = 0.72;
+  private rimFlashIntensity = 0;
+  private baseBloomStrength = 0.36;
 
   private static activeInstance: ThreeStageController | null = null;
 
@@ -1685,25 +1772,28 @@ export class ThreeStageController {
       document.addEventListener('visibilitychange', this.handleVisibilityChange, false);
     }
 
-    // Studio Environment Map (shared RoomEnvironment + PMREMGenerator, skipped on performance tier)
-    if (!this.isSoftwareGl && this.quality !== 'performance') {
-      try {
+    // Studio Environment Map: full RoomEnvironment PMREM on hardware GPUs, instant lightweight studio env on software WebGL
+    try {
+      if (this.isSoftwareGl) {
+        this.scene.environment = createLightweightStudioEnvTexture();
+        this.scene.environmentIntensity = 0.92;
+      } else {
         const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
         this.scene.environment = pmremGenerator.fromScene(getSharedRoomEnvironment(), 0.04).texture;
-        this.scene.environmentIntensity = 0.28;
+        this.scene.environmentIntensity = this.quality === 'performance' ? 0.82 : 0.96;
         pmremGenerator.dispose();
-      } catch {
-        // Safe fallback if PMREM fails on constrained context
       }
+    } catch {
+      // Safe fallback if environment map creation fails on constrained context
     }
 
-    // Three-Point Studio Lighting Rig (Balanced contrast, no highlight blowout)
-    this.hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x050811, 0.52);
+    // Three-Point Studio Lighting Rig (Crisp form readability, soft dark-studio separation)
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x161d2e, 0.95);
     this.hemiLight.position.set(0, 30, 0);
 
     const shadowD = options.shadowBounds ?? 16;
-    this.keyLight = new THREE.DirectionalLight(0xfffbeb, 1.18);
-    this.keyLight.position.set(12, 22, 14);
+    this.keyLight = new THREE.DirectionalLight(0xfff8ef, 1.85);
+    this.keyLight.position.set(12, 24, 14);
     this.keyLight.castShadow = !this.isSoftwareGl && this.enableShadowsOption;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 1;
@@ -1715,8 +1805,8 @@ export class ThreeStageController {
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.02;
 
-    this.rimLight = new THREE.DirectionalLight(0xc084fc, 0.72);
-    this.rimLight.position.set(-14, 12, -14);
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.08);
+    this.rimLight.position.set(-14, 13, -14);
     this.applyRendererQuality();
 
     if (options.enableDefaultLighting !== false) {
@@ -1725,7 +1815,7 @@ export class ThreeStageController {
       this.scene.add(this.keyLight.target);
       this.scene.add(this.rimLight);
 
-      // Cyberpunk Studio Softboxes (RectAreaLight) for crisp PBR specular highlights (GPU only)
+      // Calibrated Dark Studio Softboxes (RectAreaLight) for clean PBR catchlights (GPU only)
       if (!this.isSoftwareGl) {
         try {
           if (!rectAreaUniformsInitialized) {
@@ -1733,12 +1823,12 @@ export class ThreeStageController {
             rectAreaUniformsInitialized = true;
           }
           const activeAtmo = STUDIO_ATMOSPHERES_3D[this.atmosphere];
-          this.softboxKey = new THREE.RectAreaLight(activeAtmo.accentColor, 1.35, 14, 4);
-          this.softboxKey.position.set(0, 12, 10);
+          this.softboxKey = new THREE.RectAreaLight(0xf8fafc, 0.95, 16, 4.5);
+          this.softboxKey.position.set(0, 14, 10);
           this.softboxKey.lookAt(0, 0, 0);
           this.scene.add(this.softboxKey);
 
-          this.softboxRim = new THREE.RectAreaLight(activeAtmo.rimColor, 1.1, 14, 3.5);
+          this.softboxRim = new THREE.RectAreaLight(activeAtmo.rimColor, 0.72, 14, 3.5);
           this.softboxRim.position.set(0, 10, -12);
           this.softboxRim.lookAt(0, 0, 0);
           this.scene.add(this.softboxRim);
@@ -1748,20 +1838,18 @@ export class ThreeStageController {
         }
       }
       // Living Procedural Cyberpunk Sky Dome (zenith aurora + starfield, 1 draw call)
-      if (!this.isSoftwareGl) {
-        const skyGeo = new THREE.SphereGeometry(135, 24, 16);
-        this.skyDomeMat = new THREE.ShaderMaterial({
-          uniforms: THREE.UniformsUtils.clone(CYBERPUNK_SKY_DOME_SHADER.uniforms),
-          vertexShader: CYBERPUNK_SKY_DOME_SHADER.vertexShader,
-          fragmentShader: CYBERPUNK_SKY_DOME_SHADER.fragmentShader,
-          side: THREE.BackSide,
-          depthWrite: false,
-          fog: false,
-        });
-        this.skyDomeMesh = new THREE.Mesh(skyGeo, this.skyDomeMat);
-        this.skyDomeMesh.frustumCulled = false;
-        this.scene.add(this.skyDomeMesh);
-      }
+      const skyGeo = new THREE.SphereGeometry(135, 24, 16);
+      this.skyDomeMat = new THREE.ShaderMaterial({
+        uniforms: THREE.UniformsUtils.clone(CYBERPUNK_SKY_DOME_SHADER.uniforms),
+        vertexShader: CYBERPUNK_SKY_DOME_SHADER.vertexShader,
+        fragmentShader: CYBERPUNK_SKY_DOME_SHADER.fragmentShader,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      });
+      this.skyDomeMesh = new THREE.Mesh(skyGeo, this.skyDomeMat);
+      this.skyDomeMesh.frustumCulled = false;
+      this.scene.add(this.skyDomeMesh);
     }
 
     if (options.enableGridFloor !== false) {
@@ -1789,9 +1877,9 @@ export class ThreeStageController {
         roughnessMap: this.floorWetMaps?.roughnessMap ?? null,
         bumpMap: this.floorWetMaps?.bumpMap ?? null,
         bumpScale: this.floorWetMaps ? 0.025 : 0,
-        roughness: this.floorWetMaps ? 0.72 : 0.86,
-        metalness: this.floorWetMaps ? 0.24 : 0.12,
-        envMapIntensity: this.floorWetMaps ? 0.44 : 0.14
+        roughness: this.floorWetMaps ? 0.68 : 0.76,
+        metalness: this.floorWetMaps ? 0.28 : 0.22,
+        envMapIntensity: this.floorWetMaps ? 0.52 : 0.34
       });
       const floorMesh = new THREE.Mesh(floorGeo, floorMat);
       floorMesh.rotation.x = -Math.PI / 2;
@@ -1799,96 +1887,92 @@ export class ThreeStageController {
       floorMesh.receiveShadow = true;
       this.scene.add(floorMesh);
 
-      // Animated Cyber Horizon Perimeter Ring
-      const ringGeo = new THREE.TorusGeometry(Math.min(26, gridSize * 0.22), 0.07, 8, 48);
+      // Subtle Architectural Horizon Ring
+      const ringGeo = new THREE.TorusGeometry(Math.min(26, gridSize * 0.22), 0.06, 8, 64);
       ringGeo.rotateX(Math.PI / 2);
       this.horizonRingMat = new THREE.MeshBasicMaterial({
         color: STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor,
         transparent: true,
-        opacity: 0.35
+        opacity: 0.28
       });
       this.horizonRingMesh = new THREE.Mesh(ringGeo, this.horizonRingMat);
       this.horizonRingMesh.position.y = 0.03;
       this.scene.add(this.horizonRingMesh);
 
-      // Living Distant Cyberpunk Skyline Horizon Ring (single InstancedMesh draw call)
-      if (!this.isSoftwareGl) {
-        const towerCount = 40;
-        const towerGeo = new THREE.BoxGeometry(1, 1, 1);
-        this.skylineMat = new THREE.MeshStandardMaterial({
-          color: 0x090f1f,
-          roughness: 0.42,
-          metalness: 0.72,
-          emissive: STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor,
-          emissiveIntensity: 0.18,
-        });
-        this.skylineMesh = new THREE.InstancedMesh(towerGeo, this.skylineMat, towerCount);
-        this.skylineMesh.frustumCulled = false;
-        const rngSky = createSeededRandom(0x88c31a5f);
-        const minR = Math.max(30, Math.min(46, gridSize * 0.32));
-        for (let i = 0; i < towerCount; i++) {
-          const theta = (i / towerCount) * Math.PI * 2 + (rngSky() - 0.5) * 0.08;
-          const dist = minR + rngSky() * 14;
-          const wTower = 1.6 + rngSky() * 2.8;
-          const dTower = 1.6 + rngSky() * 2.8;
-          const hTower = 4.5 + rngSky() * 17.5;
-          _dummyPos.set(Math.cos(theta) * dist, hTower * 0.5 - 0.1, Math.sin(theta) * dist);
-          _dummyEuler.set(0, -theta, 0);
-          _dummyQuat.setFromEuler(_dummyEuler);
-          _dummyScale.set(wTower, hTower, dTower);
-          _dummyMatrix.compose(_dummyPos, _dummyQuat, _dummyScale);
-          this.skylineMesh.setMatrixAt(i, _dummyMatrix);
-        }
-        this.skylineMesh.instanceMatrix.needsUpdate = true;
-        this.scene.add(this.skylineMesh);
+      // Living Distant Cyberpunk Skyline Horizon Ring (single InstancedMesh draw call on all devices)
+      const towerCount = 40;
+      const towerGeo = createRoundedBoxGeometry(1, 1, 1, 2, 0.1);
+      this.skylineMat = new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.38,
+        metalness: 0.74,
+        emissive: STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor,
+        emissiveIntensity: 0.22,
+      });
+      this.skylineMesh = new THREE.InstancedMesh(towerGeo, this.skylineMat, towerCount);
+      this.skylineMesh.frustumCulled = false;
+      const rngSky = createSeededRandom(0x88c31a5f);
+      const minR = Math.max(28, Math.min(44, gridSize * 0.3));
+      for (let i = 0; i < towerCount; i++) {
+        const theta = (i / towerCount) * Math.PI * 2 + (rngSky() - 0.5) * 0.08;
+        const dist = minR + rngSky() * 14;
+        const wTower = 1.6 + rngSky() * 2.8;
+        const dTower = 1.6 + rngSky() * 2.8;
+        const hTower = 4.5 + rngSky() * 17.5;
+        _dummyPos.set(Math.cos(theta) * dist, hTower * 0.5 - 0.1, Math.sin(theta) * dist);
+        _dummyEuler.set(0, -theta, 0);
+        _dummyQuat.setFromEuler(_dummyEuler);
+        _dummyScale.set(wTower, hTower, dTower);
+        _dummyMatrix.compose(_dummyPos, _dummyQuat, _dummyScale);
+        this.skylineMesh.setMatrixAt(i, _dummyMatrix);
       }
+      this.skylineMesh.instanceMatrix.needsUpdate = true;
+      this.scene.add(this.skylineMesh);
     }
 
-    // Ambient 3D Holographic Starfield / Holo-Dust Dome (Zero-GC in render loop)
-    if (!this.isSoftwareGl) {
-      const dustCount = 96;
-      const positions = new Float32Array(dustCount * 3);
-      const rng = createSeededRandom(0x51a7f30d);
-      for (let i = 0; i < dustCount; i++) {
-        const angle = rng() * Math.PI * 2;
-        const radius = 5 + rng() * 19;
-        positions[i * 3] = Math.cos(angle) * radius;
-        positions[i * 3 + 1] = 0.6 + rng() * 12;
-        positions[i * 3 + 2] = Math.sin(angle) * radius;
-      }
-      const dustGeo = new THREE.BufferGeometry();
-      dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      this.ambientDustMat = new THREE.PointsMaterial({
-        color: STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor,
-        size: 0.14,
-        transparent: true,
-        opacity: 0.45,
-        depthWrite: false
-      });
-      this.ambientDustPoints = new THREE.Points(dustGeo, this.ambientDustMat);
-      this.scene.add(this.ambientDustPoints);
-
-      // 3D Arena Weather Particle System (Zero-GC buffer updates)
-      const weatherCount = 110;
-      this.weatherPositions = new Float32Array(weatherCount * 3);
-      for (let i = 0; i < weatherCount; i++) {
-        this.weatherPositions[i * 3] = (rng() - 0.5) * 28;
-        this.weatherPositions[i * 3 + 1] = rng() * 14;
-        this.weatherPositions[i * 3 + 2] = (rng() - 0.5) * 28;
-      }
-      const weatherGeo = new THREE.BufferGeometry();
-      weatherGeo.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
-      this.weatherMat = new THREE.PointsMaterial({
-        color: ARENA_WEATHERS_3D[this.weather].colorHex,
-        size: 0.22,
-        transparent: true,
-        opacity: this.weather === 'clear' ? 0 : 0.72,
-        depthWrite: false
-      });
-      this.weatherPoints = new THREE.Points(weatherGeo, this.weatherMat);
-      this.weatherPoints.visible = this.weather !== 'clear';
-      this.scene.add(this.weatherPoints);
+    // Ambient 3D Holographic Starfield / Holo-Dust Dome (Zero-GC in render loop, 1 draw call)
+    const dustCount = 96;
+    const positions = new Float32Array(dustCount * 3);
+    const rng = createSeededRandom(0x51a7f30d);
+    for (let i = 0; i < dustCount; i++) {
+      const angle = rng() * Math.PI * 2;
+      const radius = 5 + rng() * 19;
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = 0.6 + rng() * 12;
+      positions[i * 3 + 2] = Math.sin(angle) * radius;
     }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.ambientDustMat = new THREE.PointsMaterial({
+      color: STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor,
+      size: 0.15,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false
+    });
+    this.ambientDustPoints = new THREE.Points(dustGeo, this.ambientDustMat);
+    this.scene.add(this.ambientDustPoints);
+
+    // 3D Arena Weather Particle System (Zero-GC buffer updates)
+    const weatherCount = 110;
+    this.weatherPositions = new Float32Array(weatherCount * 3);
+    for (let i = 0; i < weatherCount; i++) {
+      this.weatherPositions[i * 3] = (rng() - 0.5) * 28;
+      this.weatherPositions[i * 3 + 1] = rng() * 14;
+      this.weatherPositions[i * 3 + 2] = (rng() - 0.5) * 28;
+    }
+    const weatherGeo = new THREE.BufferGeometry();
+    weatherGeo.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
+    this.weatherMat = new THREE.PointsMaterial({
+      color: ARENA_WEATHERS_3D[this.weather].colorHex,
+      size: 0.22,
+      transparent: true,
+      opacity: this.weather === 'clear' ? 0 : 0.72,
+      depthWrite: false
+    });
+    this.weatherPoints = new THREE.Points(weatherGeo, this.weatherMat);
+    this.weatherPoints.visible = this.weather !== 'clear';
+    this.scene.add(this.weatherPoints);
 
     // Pre-allocated 3D Expanding Shockwave Ring Pool (Zero-GC during gameplay)
     const swGeo = new THREE.RingGeometry(0.76, 1.0, 28);
@@ -1982,9 +2066,9 @@ export class ThreeStageController {
       const renderPass = new RenderPass(this.scene, this.camera);
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(128, Math.floor(width * bloomScale)), Math.max(96, Math.floor(height * bloomScale))),
-        this.bloomConfig.strength ?? 0.55,
-        this.bloomConfig.radius ?? 0.4,
-        this.bloomConfig.threshold ?? 0.82
+        Math.min(0.26, this.bloomConfig.strength ?? 0.18),
+        Math.min(0.35, this.bloomConfig.radius ?? 0.28),
+        Math.max(0.86, this.bloomConfig.threshold ?? 0.88)
       );
       const impactPass = new ShaderPass(CYBERPUNK_IMPACT_SHADER);
       const outputPass = new OutputPass();
@@ -2074,21 +2158,21 @@ export class ThreeStageController {
       this.softboxRim.visible = showSoftboxes;
     }
 
-    // Adaptive Geometry / Shader / Particle LOD
+    // Adaptive Geometry / Shader / Particle LOD (preserve horizon sky dome & skyline across all tiers)
     const lod = this.getLodLevel();
     if (this.skyDomeMesh) {
-      this.skyDomeMesh.visible = lod < 2;
+      this.skyDomeMesh.visible = true;
     }
     if (this.skylineMesh) {
-      this.skylineMesh.visible = lod < 2;
+      this.skylineMesh.visible = true;
     }
     if (this.ambientDustPoints) {
-      const dustCount = lod === 0 ? 96 : lod === 1 ? 48 : 0;
+      const dustCount = lod === 0 ? 96 : lod === 1 ? 64 : 48;
       this.ambientDustPoints.visible = dustCount > 0;
       this.ambientDustPoints.geometry.setDrawRange(0, dustCount);
     }
     if (this.weatherPoints) {
-      this.activeWeatherCount = lod === 0 ? 110 : lod === 1 ? 64 : 32;
+      this.activeWeatherCount = lod === 0 ? 110 : lod === 1 ? 64 : 40;
       this.weatherPoints.geometry.setDrawRange(0, this.activeWeatherCount);
     }
 
@@ -2167,8 +2251,16 @@ export class ThreeStageController {
 
   public handleResize = (): void => {
     if (this.disposed || !this.container) return;
-    const w = Math.max(160, this.container.clientWidth || 320);
-    const h = Math.max(160, this.container.clientHeight || 240);
+    const w = Math.max(160, Math.floor(this.container.clientWidth || 320));
+    const h = Math.max(160, Math.floor(this.container.clientHeight || 240));
+    const currentDpr = this.renderer.getPixelRatio();
+    if (w === this.lastResizeW && h === this.lastResizeH && Math.abs(currentDpr - this.lastResizeDpr) < 0.01) {
+      return;
+    }
+    this.lastResizeW = w;
+    this.lastResizeH = h;
+    this.lastResizeDpr = currentDpr;
+
     const aspect = w / h;
     this.camera.aspect = aspect;
     if (!this.manualCamera) {
@@ -2180,7 +2272,7 @@ export class ThreeStageController {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     if (this.composer) {
-      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setPixelRatio(currentDpr);
       this.composer.setSize(w, h);
       if (this.bloomPass) {
         const bloomScale = this.quality === 'ultra' ? 0.5 : 0.375;
@@ -2338,8 +2430,61 @@ export class ThreeStageController {
       this.renderer.toneMappingExposure = cfg.exposure;
     }
     if (this.bloomPass) {
+      this.baseBloomStrength = cfg.bloomStrength;
       this.bloomPass.strength = cfg.bloomStrength;
     }
+    this.baseRimIntensity = this.rimLight?.intensity ?? 0.72;
+  }
+
+  /**
+   * Smoothly banks (rolls) the 3D camera during high-speed turns, drifts, or lane switches.
+   */
+  public setCameraBank(rollRadians: number): void {
+    if (!Number.isFinite(rollRadians)) return;
+    this.cameraBankTarget = THREE.MathUtils.clamp(rollRadians, -0.18, 0.18);
+  }
+
+  /**
+   * Drives smooth speed-based FOV widening (0 = base FOV, 1 = max surge).
+   */
+  public setCameraSpeedBoost(speedRatio: number): void {
+    if (!Number.isFinite(speedRatio)) return;
+    this.cameraSpeedBoost = THREE.MathUtils.clamp(speedRatio, -0.2, 1.35);
+  }
+
+  /**
+   * Returns active difficulty mode score multiplier (Normal 1.0x, Hardcore 1.5x, Boss Rush 2.0x).
+   */
+  public getDifficultyScoreMultiplier(): number {
+    return DIFFICULTY_MODES_3D[this.difficultyMode]?.scoreMultiplier ?? 1.0;
+  }
+
+  /**
+   * Returns combined Fever/Overdrive + Difficulty + Hangar Skill Tree score multiplier for unified arcade scoring.
+   */
+  public getEffectiveScoreMultiplier(): number {
+    const diffMult = this.getDifficultyScoreMultiplier();
+    const hangar = getResolvedHangarVisuals();
+    const skillMult =
+      this.overdriveActiveTimer > 0
+        ? hangar.skill.scoreMultiplier
+        : 1 + hangar.modifiers.scoreMultiplierBonus;
+    return Number((diffMult * skillMult).toFixed(2));
+  }
+
+  /**
+   * Triggers a crisp zero-allocation PBR rim light impact flash that decays smoothly.
+   */
+  public pulseRimFlash(intensityBoost = 1.15, colorHex?: number): void {
+    if (this.disposed) return;
+    this.rimFlashIntensity = Math.max(this.rimFlashIntensity, Math.min(3.0, intensityBoost));
+    if (colorHex !== undefined && this.rimLight) {
+      this.rimLight.color.setHex(colorHex);
+    }
+  }
+
+  public isOverdriveActive(): boolean {
+    return this.overdriveActiveTimer > 0;
   }
 
   public getCurrentFps(): number {
@@ -2391,6 +2536,9 @@ export class ThreeStageController {
     if (opts.trauma && opts.trauma > 0) this.triggerTrauma(opts.trauma);
     if (opts.chromatic && opts.chromatic > 0) this.triggerChromaticPulse(opts.chromatic);
     if (opts.fovKick) this.kickFov(opts.fovKick);
+    if ((opts.trauma && opts.trauma >= 0.35) || (opts.hitStopSec && opts.hitStopSec >= 0.035)) {
+      this.pulseRimFlash(0.95);
+    }
     if (opts.shockwaveRadius && opts.shockwaveRadius > 0) {
       this.triggerShockwave(opts.x ?? 0, opts.y ?? 0.12, opts.z ?? 0, resolvedColor, opts.shockwaveRadius, 0.48);
     }
@@ -2561,9 +2709,15 @@ export class ThreeStageController {
     this.styleDecayDelay = 4.2;
     if (label) this.lastStyleAction = label;
 
-    const gain = overdriveGain ?? Math.max(2, Math.round(safePts * 0.14));
+    const prevCharge = this.overdriveCharge;
+    const baseGain = overdriveGain ?? Math.max(2, Math.round(safePts * 0.14));
+    const gain = Math.max(1, Math.round(baseGain * getResolvedHangarVisuals().modifiers.overdriveChargeMult));
     if (this.overdriveActiveTimer <= 0) {
       this.overdriveCharge = Math.min(100, this.overdriveCharge + gain);
+      if (prevCharge < 100 && this.overdriveCharge >= 100) {
+        audioController.announce('overdrive-ready');
+        haptics.trigger('medium');
+      }
     }
 
     const snap = this.getStyleSnapshot();
@@ -2574,6 +2728,11 @@ export class ThreeStageController {
       this.lastSyncedRank = snap.rank;
       if (nextIdx > prevIdx && nextIdx >= 3) {
         audioController.playSpatialSfx('combo', 0, 1.0 + nextIdx * 0.06);
+        if (nextIdx === 4) {
+          audioController.announce('style-s');
+        } else if (nextIdx >= 6) {
+          audioController.announce('mega-combo');
+        }
       }
       audioController.syncIntensityFromGameplay(nextIdx, nextIdx >= 5);
     }
@@ -2591,6 +2750,7 @@ export class ThreeStageController {
 
   public getStyleSnapshot(): StyleSnapshot3D {
     const { tier, nextRankPoints, progress } = computeStyleRank(this.stylePoints);
+    const hangar = getResolvedHangarVisuals();
     return {
       rank: tier.rank,
       points: Math.round(this.stylePoints),
@@ -2603,6 +2763,10 @@ export class ThreeStageController {
       overdriveCharge: Math.round(this.overdriveCharge),
       overdriveReady: this.overdriveCharge >= 100 && this.overdriveActiveTimer <= 0,
       overdriveActive: this.overdriveActiveTimer > 0,
+      activeSkillId: hangar.skill.id,
+      activeSkillLabel: hangar.skill.shortLabel,
+      activeSkillAccentHex: hangar.skill.accentHex,
+      overdriveRemainingSec: Number(this.overdriveActiveTimer.toFixed(1)),
     };
   }
 
@@ -2614,13 +2778,18 @@ export class ThreeStageController {
     if (this.disposed || this.overdriveCharge < 100 || this.overdriveActiveTimer > 0) {
       return false;
     }
-    this.overdriveCharge = 0;
-    this.overdriveActiveTimer = 4.5;
-    this.styleDecayDelay = Math.max(this.styleDecayDelay, 5.0);
-    this.lastStyleAction = 'OVERDRIVE!';
+    const hangar = getResolvedHangarVisuals();
+    const skill = hangar.skill;
 
-    const accent = this.equippedVfxColor ?? STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor;
-    this.triggerSlowMo(0.32, 0.42);
+    this.overdriveCharge = 0;
+    this.overdriveActiveTimer = skill.durationSec;
+    this.styleDecayDelay = Math.max(this.styleDecayDelay, skill.durationSec + 0.8);
+    this.lastStyleAction = skill.name.toUpperCase();
+
+    const accent = hangar.accentNum ?? this.equippedVfxColor ?? STUDIO_ATMOSPHERES_3D[this.atmosphere].accentColor;
+    // Chrono Overdrive holds smooth bullet-time for full skill duration; others trigger punchy impact slow-mo
+    const slowDur = skill.id === 'chrono' ? Math.min(skill.durationSec, 4.6) : 0.45;
+    this.triggerSlowMo(skill.timeScale, slowDur);
     this.triggerImpactJuice({
       x: 0,
       y: 0.4,
@@ -2629,12 +2798,22 @@ export class ThreeStageController {
       hitStopSec: 0.055,
       trauma: 0.72,
       chromatic: 1.05,
-      fovKick: 7.5,
-      shockwaveRadius: 12.5,
+      fovKick: skill.id === 'chrono' ? -4.5 : 7.5,
+      shockwaveRadius: (skill.id === 'emp' ? 15.5 : 12.5) * hangar.modifiers.shockwaveScaleMult,
       debrisCount: 18,
     });
-    this.spawnFloatingText('OVERDRIVE!', 0, 2.6, 0, '#fde047', { scale: 1.45, force: true });
-    audioController.playSpatialSfx('powerup', 0, 1.25);
+    this.pulseRimFlash(1.65, accent);
+    haptics.trigger('heavy');
+    this.spawnFloatingText(`${skill.shortLabel.toUpperCase()}!`, 0, 2.6, 0, skill.accentHex, { scale: 1.45, force: true });
+    audioController.playSkillActivation(skill.id);
+
+    activeSkillBus.emit({
+      skillId: skill.id,
+      skill,
+      accentNum: accent,
+      accentHex: skill.accentHex,
+      triggeredAt: Date.now(),
+    });
 
     if (this.overdriveHandler) {
       try {
@@ -2911,7 +3090,53 @@ export class ThreeStageController {
 
         this.cameraRig.applyTraumaToCamera(this.camera, this.currentCamPos, clampedDt, 0.55);
         this.camera.lookAt(this.currentCamLook);
-        this.cameraRig.stepFovRecovery(this.camera, cfg.fov, clampedDt);
+
+        // Smooth dynamic camera banking (roll) on turns/drifts/strafes
+        this.cameraBankCurrent = THREE.MathUtils.damp(this.cameraBankCurrent, this.cameraBankTarget, 9.5, clampedDt);
+        this.cameraBankTarget = THREE.MathUtils.damp(this.cameraBankTarget, 0, 5.5, clampedDt);
+        if (Math.abs(this.cameraBankCurrent) > 0.0008) {
+          this.camera.rotation.z += this.cameraBankCurrent;
+        }
+
+        if (Math.abs(this.cameraSpeedBoost) > 0.015) {
+          this.cameraRig.updateDynamicFov(this.camera, cfg.fov, this.cameraSpeedBoost, clampedDt, 11);
+          this.cameraSpeedBoost = THREE.MathUtils.damp(this.cameraSpeedBoost, 0, 4.0, clampedDt);
+        } else {
+          this.cameraRig.stepFovRecovery(this.camera, cfg.fov, clampedDt);
+        }
+      }
+    }
+
+    // Dynamic Combo Fever, Impact Rim Flash & Overdrive Arena Lighting Escalation (A..SSS / Overdrive)
+    if (this.rimFlashIntensity > 0.005) {
+      this.rimFlashIntensity = THREE.MathUtils.damp(this.rimFlashIntensity, 0, 8.5, clampedDt);
+      if (this.rimFlashIntensity < 0.01) this.rimFlashIntensity = 0;
+    }
+    const targetFever =
+      this.overdriveActiveTimer > 0
+        ? 1.0
+        : this.stylePoints >= 850
+          ? 0.72
+          : this.stylePoints >= 500
+            ? 0.42
+            : 0;
+    this.feverPulse = THREE.MathUtils.damp(this.feverPulse, targetFever, 4.5, clampedDt);
+    if (this.feverPulse > 0.01 || targetFever > 0 || this.rimFlashIntensity > 0.005) {
+      const pulseWave = 0.5 + 0.5 * Math.sin(this.elapsedClock * 7.5);
+      if (this.rimLight) {
+        this.rimLight.intensity =
+          this.baseRimIntensity +
+          this.feverPulse * (0.45 + pulseWave * 0.25) +
+          this.rimFlashIntensity;
+      }
+      if (this.bloomPass) {
+        this.bloomPass.strength =
+          this.baseBloomStrength +
+          this.feverPulse * 0.14 +
+          this.rimFlashIntensity * 0.1;
+      }
+      if (this.horizonRingMat) {
+        this.horizonRingMat.opacity = Math.min(0.85, 0.34 + this.feverPulse * 0.35 + pulseWave * 0.12);
       }
     }
 
@@ -2982,9 +3207,14 @@ export class ThreeStageController {
     if (this.disposed) return;
     if (typeof document !== 'undefined') {
       this.isPaused = document.hidden;
-      if (!this.isPaused) {
+      if (this.isPaused) {
+        this.stopLoop();
+      } else {
         this.resetLoopClock = true;
         this.handleResize();
+        if (this.onTickCallback && !this.frameId) {
+          this.startLoop(this.onTickCallback);
+        }
       }
     }
   };
@@ -2992,12 +3222,20 @@ export class ThreeStageController {
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.stopLoop();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('zigame:webglcontextlost'));
+    }
   };
 
   private handleContextRestored = (): void => {
+    this.lastResizeW = 0;
+    this.lastResizeH = 0;
     this.handleResize();
     if (this.onTickCallback && !this.disposed) {
       this.startLoop(this.onTickCallback);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('zigame:webglcontextrestored'));
     }
   };
 
@@ -3037,18 +3275,21 @@ export class ThreeStageController {
     };
 
     const loop = () => {
-      if (this.disposed) return;
-      if (this.isPaused) {
-        this.frameId = window.requestAnimationFrame(loop);
-        return;
-      }
+      if (this.disposed || this.isPaused) return;
 
       const now = performance.now();
       if (this.resetLoopClock) {
         this.resetLoopClock = false;
         lastTime = now;
       }
-      const rawDt = Math.min((now - lastTime) / 1000, 0.1);
+      const deltaMs = now - lastTime;
+      // When batterySaver targets 30 FPS on hardware WebGL, skip half frames to save mobile battery & thermals
+      if (!this.isSoftwareGl && this.perfSettings.batterySaver && this.perfSettings.targetFps <= 30 && deltaMs < 28) {
+        this.frameId = window.requestAnimationFrame(loop);
+        return;
+      }
+
+      const rawDt = Math.min(deltaMs / 1000, 0.1);
       lastTime = now;
       const elapsed = (now - startTime) / 1000;
 
@@ -3172,17 +3413,21 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   thrusterR: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
+  const resolvedPrimary = primaryColor === 0x6366f1 ? hangar.primaryNum : primaryColor;
+  const resolvedAccent = accentColor === 0x22d3ee ? hangar.accentNum : accentColor;
 
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f0,
-    metalness: 0.78,
-    roughness: 0.2,
-    clearcoat: 0.85
+    color: resolvedPrimary,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness
   });
   const wingMat = new THREE.MeshStandardMaterial({
-    color: primaryColor,
-    metalness: 0.65,
-    roughness: 0.45
+    color: resolvedPrimary,
+    metalness: Math.min(0.88, hangar.metalness),
+    roughness: Math.min(0.55, hangar.roughness + 0.14)
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
@@ -3190,7 +3435,7 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
     roughness: 0.18
   });
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: accentColor,
+    color: resolvedAccent,
     metalness: 0.1,
     roughness: 0.12,
     transmission: isSoftwareGl ? 0 : 0.85,
@@ -3211,14 +3456,14 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   canopy.position.set(0, 0.18, -0.1);
   group.add(canopy);
 
-  // 3. Swept Main Delta Wings
-  const mainWing = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.07, 0.9), wingMat);
+  // 3. Swept Main Delta Wings (sculpted chamfered airfoil)
+  const mainWing = new THREE.Mesh(createRoundedBoxGeometry(2.4, 0.08, 0.9, 2, 0.03), wingMat);
   mainWing.position.set(0, 0, 0.32);
   mainWing.castShadow = true;
   group.add(mainWing);
 
   // 4 & 5. Angled Forward Canards
-  const canardL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.05, 0.32), wingMat);
+  const canardL = new THREE.Mesh(createRoundedBoxGeometry(0.55, 0.055, 0.32, 2, 0.02), wingMat);
   canardL.position.set(-0.42, 0.02, -0.45);
   canardL.rotation.y = 0.35;
   const canardR = canardL.clone();
@@ -3227,7 +3472,7 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   group.add(canardL, canardR);
 
   // 6 & 7. Twin Vertical Tail Fins
-  const finL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.62), trimMat);
+  const finL = new THREE.Mesh(createRoundedBoxGeometry(0.065, 0.48, 0.62, 2, 0.025), trimMat);
   finL.position.set(-0.38, 0.24, 0.62);
   finL.rotation.z = 0.18;
   const finR = finL.clone();
@@ -3236,7 +3481,7 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   group.add(finL, finR);
 
   // 8 & 9. Wingtip Plasma Cannon Pods
-  const podGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.95, 8);
+  const podGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.95, 10);
   podGeo.rotateX(Math.PI / 2);
   const podL = new THREE.Mesh(podGeo, trimMat);
   podL.position.set(-1.18, 0, 0.22);
@@ -3245,9 +3490,9 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   group.add(podL, podR);
 
   // 10 & 11. Twin Afterburner Thruster Cones
-  const flameGeo = new THREE.ConeGeometry(0.14, 0.75, 8);
+  const flameGeo = new THREE.ConeGeometry(0.14, 0.75, 10);
   flameGeo.rotateX(Math.PI / 2);
-  const flameMat = new THREE.MeshBasicMaterial({ color: accentColor });
+  const flameMat = new THREE.MeshBasicMaterial({ color: resolvedAccent });
   const thrusterL = new THREE.Mesh(flameGeo, flameMat);
   thrusterL.position.set(-0.24, 0, 1.38);
   const thrusterR = thrusterL.clone();
@@ -3258,14 +3503,17 @@ export function buildStarfighter3D(primaryColor = 0x6366f1, accentColor = 0x22d3
   const shieldMesh = new THREE.Mesh(
     new THREE.IcosahedronGeometry(1.45, 1),
     new THREE.MeshBasicMaterial({
-      color: accentColor,
+      color: resolvedAccent,
       wireframe: true,
       transparent: true,
-      opacity: 0.32
+      opacity: 0.24
     })
   );
   shieldMesh.visible = false;
   group.add(shieldMesh);
+
+  // Soft ground contact shadow
+  group.add(buildContactShadowPlane3D(1.1, 0.42));
 
   return { group, shieldMesh, thrusterL, thrusterR };
 }
@@ -3279,20 +3527,21 @@ export function buildEnemyShip3D(type: 'scout' | 'interceptor' | 'tank' | 'comma
     commander: { hull: 0x06b6d4, glow: 0x22d3ee }
   }[type];
 
-  const hullMat = new THREE.MeshStandardMaterial({
+  const hullMat = new THREE.MeshPhysicalMaterial({
     color: colors.hull,
     metalness: 0.72,
-    roughness: 0.28
+    roughness: 0.24,
+    clearcoat: 0.85
   });
   const darkMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     metalness: 0.85,
-    roughness: 0.55
+    roughness: 0.48
   });
   const coreMat = new THREE.MeshStandardMaterial({
     color: colors.glow,
     emissive: colors.glow,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.95,
     roughness: 0.15
   });
 
@@ -3302,12 +3551,12 @@ export function buildEnemyShip3D(type: 'scout' | 'interceptor' | 'tank' | 'comma
   body.castShadow = true;
   g.add(body);
 
-  const eye = new THREE.Mesh(new THREE.SphereGeometry(bodySize * 0.38, 10, 10), coreMat);
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(bodySize * 0.38, 12, 12), coreMat);
   eye.position.set(0, 0.12, bodySize * 0.55);
   g.add(eye);
 
   const wingSpan = type === 'commander' ? 2.4 : type === 'interceptor' ? 1.8 : 1.35;
-  const wingL = new THREE.Mesh(new THREE.BoxGeometry(wingSpan * 0.5, 0.08, 0.65), darkMat);
+  const wingL = new THREE.Mesh(createRoundedBoxGeometry(wingSpan * 0.5, 0.08, 0.65, 2, 0.03), darkMat);
   wingL.position.set(-wingSpan * 0.38, 0, 0);
   wingL.rotation.z = -0.22;
   const wingR = wingL.clone();
@@ -3315,9 +3564,11 @@ export function buildEnemyShip3D(type: 'scout' | 'interceptor' | 'tank' | 'comma
   wingR.rotation.z = 0.22;
   g.add(wingL, wingR);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(bodySize * 0.45, 0.06, 8, 16), coreMat);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(bodySize * 0.45, 0.06, 10, 20), coreMat);
   ring.position.set(0, 0, -bodySize * 0.7);
   g.add(ring);
+
+  g.add(buildContactShadowPlane3D(bodySize * 1.15, 0.36));
 
   return g;
 }
@@ -3330,12 +3581,16 @@ export function buildCyberActionHero3D(primaryColor = 0x38bdf8, visorColor = 0xf
   armR: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
+  const resolvedPrimary = primaryColor === 0x38bdf8 ? hangar.primaryNum : primaryColor;
+  const resolvedVisor = visorColor === 0xf43f5e ? hangar.accentNum : visorColor;
 
   const armorMat = new THREE.MeshPhysicalMaterial({
-    color: primaryColor,
-    metalness: 0.68,
-    roughness: 0.24,
-    clearcoat: 0.75
+    color: resolvedPrimary,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness
   });
   const suitMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
@@ -3343,8 +3598,8 @@ export function buildCyberActionHero3D(primaryColor = 0x38bdf8, visorColor = 0xf
     roughness: 0.6
   });
   const visorMat = new THREE.MeshStandardMaterial({
-    color: visorColor,
-    emissive: visorColor,
+    color: resolvedVisor,
+    emissive: resolvedVisor,
     emissiveIntensity: 0.95,
     roughness: 0.15
   });
@@ -3357,7 +3612,7 @@ export function buildCyberActionHero3D(primaryColor = 0x38bdf8, visorColor = 0xf
   legR.position.x = 0.15;
   group.add(legL, legR);
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.28), armorMat);
+  const torso = new THREE.Mesh(createRoundedBoxGeometry(0.48, 0.56, 0.28, 3, 0.08), armorMat);
   torso.position.set(0, 0.78, 0);
   torso.castShadow = true;
   group.add(torso);
@@ -3379,9 +3634,12 @@ export function buildCyberActionHero3D(primaryColor = 0x38bdf8, visorColor = 0xf
   head.castShadow = true;
   group.add(head);
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.16), visorMat);
+  const visor = new THREE.Mesh(createRoundedBoxGeometry(0.32, 0.08, 0.16, 2, 0.025), visorMat);
   visor.position.set(0, 1.25, 0.14);
   group.add(visor);
+
+  // Soft radial contact shadow grounding the action hero
+  group.add(buildContactShadowPlane3D(0.55, 0.44));
 
   return { group, legL, legR, armL, armR };
 }
@@ -3502,6 +3760,9 @@ export function buildCyberTurret3D(primaryColor = 0x22c55e, accentColor = 0x38bd
   core: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
+  const resolvedPrimary = primaryColor === 0x22c55e ? hangar.primaryNum : primaryColor;
+  const resolvedAccent = accentColor === 0x38bdf8 ? hangar.accentNum : accentColor;
 
   const baseMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e293b,
@@ -3510,26 +3771,27 @@ export function buildCyberTurret3D(primaryColor = 0x22c55e, accentColor = 0x38bd
     clearcoat: 0.8
   });
   const armorMat = new THREE.MeshPhysicalMaterial({
-    color: primaryColor,
-    metalness: 0.68,
-    roughness: 0.22,
-    clearcoat: 0.9
+    color: resolvedPrimary,
+    metalness: hangar.metalness,
+    roughness: hangar.roughness,
+    clearcoat: hangar.clearcoat,
+    clearcoatRoughness: hangar.clearcoatRoughness
   });
   const glowMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    emissive: accentColor,
+    color: resolvedAccent,
+    emissive: resolvedAccent,
     emissiveIntensity: 0.95,
     roughness: 0.15
   });
 
   // Octagonal Pedestal Base
-  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.32, 0.42, 8), baseMat);
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.32, 0.42, 12), baseMat);
   pedestal.position.y = 0.21;
   pedestal.castShadow = true;
   pedestal.receiveShadow = true;
   group.add(pedestal);
 
-  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.06, 10, 24), glowMat);
+  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.06, 10, 28), glowMat);
   baseRing.rotation.x = Math.PI / 2;
   baseRing.position.y = 0.42;
   group.add(baseRing);
@@ -3539,7 +3801,7 @@ export function buildCyberTurret3D(primaryColor = 0x22c55e, accentColor = 0x38bd
   head.position.y = 0.72;
   group.add(head);
 
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.56, 1.24), armorMat);
+  const hull = new THREE.Mesh(createRoundedBoxGeometry(1.1, 0.56, 1.24, 3, 0.12), armorMat);
   hull.castShadow = true;
   head.add(hull);
 
@@ -3567,6 +3829,7 @@ export function buildCyberTurret3D(primaryColor = 0x22c55e, accentColor = 0x38bd
   tipR.position.x = 0.32;
 
   barrels.add(barrelL, barrelR, tipL, tipR);
+  group.add(buildContactShadowPlane3D(1.5, 0.48));
 
   return { group, head, barrels, core };
 }

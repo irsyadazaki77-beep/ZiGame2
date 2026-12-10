@@ -25,7 +25,7 @@ interface GameContextType {
   clearRecentlyPlayed: () => void;
   handleSelectGame: (id: string) => void;
   handleScoreUpdate: (gameId: string, score: number) => void;
-  handleGameOver: (gameId: string, finalScore: number, sessionId?: string, sessionDuration?: number) => Promise<void>;
+  handleGameOver: (gameId: string, finalScore: number, sessionId?: string, sessionDuration?: number, options?: { skipScoreSubmit?: boolean }) => Promise<void>;
   handleResetStats: () => void;
   masteries: Record<string, GameMastery>;
   theme: 'light' | 'dark';
@@ -43,9 +43,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem('zigame_theme');
-      if (saved === 'light' || saved === 'dark') return saved;
-      const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      return systemPrefersDark ? 'dark' : 'light';
+      return saved === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
     }
@@ -163,6 +161,14 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         };
 
         setProfile(nextProfile);
+        try {
+          if (Array.isArray(nextProfile.unlockedVfx)) {
+            localStorage.setItem('zigame_unlocked_vfx3d', JSON.stringify(nextProfile.unlockedVfx));
+          }
+          if (typeof nextProfile.equippedVfxColor === 'number') {
+            localStorage.setItem('zigame_equipped_vfx_color', String(nextProfile.equippedVfxColor));
+          }
+        } catch {}
         gameProgress.setGames(authoritativeState.games);
         gameProgress.setAchievements(authoritativeState.achievements);
         if (authoritativeState.missions.length > 0) {
@@ -303,8 +309,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
   );
 
   const handleGameOver = useCallback(
-    (gameId: string, finalScore: number, sessionId?: string, sessionDuration?: number) =>
-      rawHandleGameOver(gameId, finalScore, sessionId, sessionDuration),
+    (gameId: string, finalScore: number, sessionId?: string, sessionDuration?: number, options?: { skipScoreSubmit?: boolean }) =>
+      rawHandleGameOver(gameId, finalScore, sessionId, sessionDuration, options),
     [rawHandleGameOver]
   );
 

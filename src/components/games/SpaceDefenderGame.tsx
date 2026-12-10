@@ -13,8 +13,22 @@ import {
   QualityLevel3D,
   buildStarfighter3D,
   buildEnemyShip3D,
+  MotionRibbonPool3D,
   triggerMeshHitFlash
 } from '../../utils/threeStage';
+import {
+  FAIR_HITBOX_SCALES,
+  computeFairRadius,
+  sweptCircleHit2D,
+  checkNearMissGraze,
+  computePredictiveIntercept
+} from '../../utils/gameLogic3D';
+import {
+  buildContactShadowPlane3D,
+  buildPowerUpOrb3D,
+  animatePowerUpOrb3D
+} from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals, WaveDirector3D } from '../../utils/hangarRuntime3D';
 import { gameFx } from '../../utils/gameFx';
 import { Shield, Zap, Flame, Crosshair } from 'lucide-react';
 
@@ -35,9 +49,12 @@ interface BulletEntity3D {
   mesh: THREE.Mesh;
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   isEnemy: boolean;
+  grazed: boolean;
   color: number;
 }
 
@@ -67,7 +84,10 @@ export default function SpaceDefenderGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordGraze,
+    recordMistake
   } = useGameEngine({
     gameId: 'space-defender',
     onGameOver,
@@ -106,6 +126,7 @@ export default function SpaceDefenderGame({
   });
 
   const keysRef = useRef<Record<string, boolean>>({});
+  const waveDirectorRef = useRef(new WaveDirector3D(12, 3));
   const enemyPoolsRef = useRef<Record<EnemyEntity3D['type'], ObjectPool<EnemyEntity3D>> | null>(null);
   const bulletPoolRef = useRef<ObjectPool<BulletEntity3D> | null>(null);
   const powerUpPoolRef = useRef<ObjectPool<PowerUpEntity3D> | null>(null);
@@ -141,6 +162,7 @@ export default function SpaceDefenderGame({
       comboTimer: 0,
       spawnTimer: 0.4
     };
+    waveDirectorRef.current.reset(12);
     setLives(3);
     setWave(1);
     setCombo(0);
@@ -233,11 +255,27 @@ export default function SpaceDefenderGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
-    // Build 12-part 3D Starfighter
-    const ship = buildStarfighter3D(0x6366f1, 0x22d3ee, stage.isSoftwareGl);
+    // Build 12-part 3D Starfighter auto-skinned with Hangar 3D loadout + wingtip trails
+    const hangar = getResolvedHangarVisuals();
+    const ship = buildStarfighter3D(hangar.primaryNum, hangar.accentNum, stage.isSoftwareGl);
+    ship.group.add(buildContactShadowPlane3D(2.2, 2.6, 0.45));
     ship.group.position.set(0, 0.65, 5.5);
     stage.scene.add(ship.group);
     shipPartsRef.current = ship;
+
+    const wingRibbonL = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 6 : 12,
+      radius: 0.08,
+      decayRate: 5.5,
+      color: hangar.trailNum,
+    });
+    const wingRibbonR = new MotionRibbonPool3D(stage.scene, {
+      segments: stage.isSoftwareGl ? 6 : 12,
+      radius: 0.08,
+      decayRate: 5.5,
+      color: hangar.trailSecondaryNum,
+    });
+    let ribbonAcc = 0;
 
     // Build Instanced 3D Starfield Pillars & Space Dust
     const starGeo = new THREE.OctahedronGeometry(0.08, 0);
@@ -259,41 +297,29 @@ export default function SpaceDefenderGame({
 
     const bulletPool = new ObjectPool<BulletEntity3D>(
       () => {
-        const mat = new THREE.MeshStandardMaterial({
+        const mat = new THREE.MeshPhysicalMaterial({
           color: 0x22d3ee,
           emissive: 0x22d3ee,
-          emissiveIntensity: 0.95,
-          roughness: 0.15
+          emissiveIntensity: 1.25,
+          roughness: 0.12,
+          clearcoat: 0.9
         });
         const mesh = new THREE.Mesh(bulletGeo, mat);
         mesh.visible = false;
         stage.scene.add(mesh);
-        return { mesh, x: 0, z: 0, vx: 0, vz: 0, isEnemy: false, color: 0x22d3ee };
+        return { mesh, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, isEnemy: false, grazed: false, color: 0x22d3ee };
       },
       (b) => {
         b.mesh.visible = false;
+        b.grazed = false;
       },
-      36
+      48
     );
     bulletPoolRef.current = bulletPool;
 
-    const powerUpGeo = new THREE.OctahedronGeometry(0.42, 0);
-    const powerUpRingGeo = new THREE.TorusGeometry(0.58, 0.04, 8, 20);
-    const powerUpRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const powerUpPool = new ObjectPool<PowerUpEntity3D>(
       () => {
-        const g = new THREE.Group();
-        const core = new THREE.Mesh(
-          powerUpGeo,
-          new THREE.MeshStandardMaterial({
-            color: 0x10b981,
-            emissive: 0x10b981,
-            emissiveIntensity: 0.85,
-            roughness: 0.2
-          })
-        );
-        const ring = new THREE.Mesh(powerUpRingGeo, powerUpRingMat);
-        g.add(core, ring);
+        const g = buildPowerUpOrb3D('shield', 0.95).group;
         g.visible = false;
         stage.scene.add(g);
         return { mesh: g, x: 0, z: 0, type: 'shield' };
@@ -343,11 +369,14 @@ export default function SpaceDefenderGame({
       const b = bulletPool.acquire();
       b.x = x;
       b.z = z;
+      b.prevX = x;
+      b.prevZ = z;
       b.vx = vx;
       b.vz = vz;
       b.isEnemy = isEnemy;
+      b.grazed = false;
       b.color = color;
-      const mat = b.mesh.material as THREE.MeshStandardMaterial;
+      const mat = b.mesh.material as THREE.MeshPhysicalMaterial;
       mat.color.setHex(color);
       mat.emissive.setHex(color);
       b.mesh.position.set(x, 0.65, z);
@@ -368,10 +397,12 @@ export default function SpaceDefenderGame({
       p.x = x;
       p.z = z;
       p.type = type;
-      const coreMesh = p.mesh.children[0] as THREE.Mesh;
-      const mat = coreMesh.material as THREE.MeshStandardMaterial;
-      mat.color.setHex(colorMap[type]);
-      mat.emissive.setHex(colorMap[type]);
+      const coreMesh = p.mesh.getObjectByName('orbCore') as THREE.Mesh | undefined;
+      if (coreMesh) {
+        const mat = coreMesh.material as THREE.MeshPhysicalMaterial;
+        mat.color.setHex(colorMap[type]);
+        mat.emissive.setHex(colorMap[type]);
+      }
       p.mesh.position.set(x, 0.65, z);
       p.mesh.visible = true;
     };
@@ -403,6 +434,67 @@ export default function SpaceDefenderGame({
       e.mesh.visible = true;
     };
 
+    const spawnDreadnoughtBoss = (waveNum: number) => {
+      const boss = enemyPools.commander.acquire();
+      boss.x = 0;
+      boss.z = ARENA_TOP_Z + 1.5;
+      boss.speed = 1.15;
+      boss.hp = 18 + waveNum * 4;
+      boss.maxHp = boss.hp;
+      boss.points = 450 + waveNum * 80;
+      boss.shootCooldown = 0.85;
+      boss.radius = 1.65;
+      boss.mesh.scale.setScalar(1.65);
+      boss.mesh.position.set(boss.x, 0.78, boss.z);
+      boss.mesh.visible = true;
+      stage.triggerShockwave(0, 0.12, boss.z, 0xf43f5e, 7.5, 0.6);
+      stage.spawnFloatingText(`DREADNOUGHT BOSS · WAVE ${waveNum}`, 0, 2.2, -3.5, '#fb7185', { scale: 1.45 });
+      audioController.setBgmIntensity('critical');
+    };
+
+    // Register Hangar Chassis-Bound Active Skill Handler (EMP / Chrono / Aegis)
+    stage.setOverdriveHandler(() => {
+      const ps = playerStateRef.current;
+      const skill = getResolvedHangarVisuals().skill;
+
+      // Clear enemy bullets across all skills for fair tactical relief
+      const activeBullets = bulletPool.getActiveItems();
+      for (let i = activeBullets.length - 1; i >= 0; i--) {
+        if (activeBullets[i].isEnemy) {
+          stage.particles.burst(activeBullets[i].x, 0.65, activeBullets[i].z, 6, skill.accentNum, 5);
+          bulletPool.release(i);
+        }
+      }
+
+      if (skill.id === 'aegis') {
+        ps.shield = true;
+        ps.invincibleTimer = Math.max(ps.invincibleTimer, skill.durationSec);
+        setHasShield(true);
+        stage.spawnFloatingText('AEGIS BARRIER 5.5s!', ps.x, 1.8, ps.z, '#c084fc', { scale: 1.35 });
+      } else if (skill.id === 'chrono') {
+        ps.weapon = 'spread';
+        ps.weaponTimer = Math.max(ps.weaponTimer, 9);
+        setWeaponType('spread');
+        ps.invincibleTimer = Math.max(ps.invincibleTimer, 2.0);
+        stage.spawnFloatingText('CHRONO SPREAD 2x!', ps.x, 1.8, ps.z, '#fbbf24', { scale: 1.35 });
+      } else {
+        ps.shield = true;
+        ps.invincibleTimer = Math.max(ps.invincibleTimer, 2.5);
+        setHasShield(true);
+        let bonus = 180;
+        for (const eType of enemyTypes) {
+          const ep = enemyPools[eType];
+          for (const en of ep.getActiveItems()) {
+            stage.debris.spawn(en.x, 0.65, en.z, 8, 0x22d3ee, 8.5);
+            bonus += en.points;
+          }
+          ep.releaseAll();
+        }
+        addScore(bonus);
+        stage.spawnFloatingText(`ION EMP NOVA +${bonus}!`, ps.x, 1.8, ps.z, '#22d3ee', { scale: 1.35 });
+      }
+    });
+
     stage.startLoop((dt, elapsed) => {
       // Animate starfield
       for (let i = 0; i < starCount; i++) {
@@ -421,6 +513,7 @@ export default function SpaceDefenderGame({
 
       if (gameStateRef.current !== 'playing') return;
 
+      director.tick(dt);
       const ps = playerStateRef.current;
       const keys = keysRef.current;
 
@@ -432,9 +525,11 @@ export default function SpaceDefenderGame({
       if (keys['arrowup'] || keys['w']) moveZ -= 1;
       if (keys['arrowdown'] || keys['s']) moveZ += 1;
 
-      const speed = 10.5;
-      ps.x = THREE.MathUtils.clamp(ps.x + moveX * speed * dt, -ARENA_HALF_W, ARENA_HALF_W);
-      ps.z = THREE.MathUtils.clamp(ps.z + moveZ * speed * dt, -2.5, ARENA_BOT_Z);
+      const speed = 10.8;
+      ps.vx = moveX * speed;
+      ps.vz = moveZ * speed;
+      ps.x = THREE.MathUtils.clamp(ps.x + ps.vx * dt, -ARENA_HALF_W, ARENA_HALF_W);
+      ps.z = THREE.MathUtils.clamp(ps.z + ps.vz * dt, -2.5, ARENA_BOT_Z);
 
       ship.group.position.set(ps.x, 0.65, ps.z);
       ship.group.rotation.z = THREE.MathUtils.damp(ship.group.rotation.z, -moveX * 0.42, 10, dt);
@@ -442,7 +537,17 @@ export default function SpaceDefenderGame({
       ship.shieldMesh.visible = ps.shield || ps.invincibleTimer > 0;
       ship.shieldMesh.rotation.y += dt * 2.5;
 
+      ribbonAcc += dt;
+      if (ribbonAcc >= 0.028) {
+        ribbonAcc = 0;
+        wingRibbonL.pushPoint(ps.x - 1.15, 0.62, ps.z + 0.55);
+        wingRibbonR.pushPoint(ps.x + 1.15, 0.62, ps.z + 0.55);
+      }
+      wingRibbonL.update(dt);
+      wingRibbonR.update(dt);
+
       stage.setFollowTarget(ps.x, 0, (ps.z - 5.5) * 0.5, 0.32);
+      stage.setCameraBank(-moveX * 0.04);
 
       // Timers
       if (ps.invincibleTimer > 0) ps.invincibleTimer -= dt;
@@ -473,28 +578,31 @@ export default function SpaceDefenderGame({
           ps.weapon === 'rapid' ? 1.2 : 1.0
         );
         if (ps.weapon === 'single' || ps.weapon === 'rapid') {
-          spawnBullet(ps.x, ps.z - 1.1, 0, -24, false, 0x22d3ee);
+          spawnBullet(ps.x, ps.z - 1.1, 0, -24, false, hangar.accentNum);
         } else if (ps.weapon === 'dual') {
-          spawnBullet(ps.x - 0.55, ps.z - 0.9, 0, -24, false, 0x38bdf8);
-          spawnBullet(ps.x + 0.55, ps.z - 0.9, 0, -24, false, 0x38bdf8);
+          spawnBullet(ps.x - 0.55, ps.z - 0.9, 0, -24, false, hangar.trailNum);
+          spawnBullet(ps.x + 0.55, ps.z - 0.9, 0, -24, false, hangar.trailNum);
         } else if (ps.weapon === 'spread') {
           spawnBullet(ps.x, ps.z - 1.1, 0, -24, false, 0xf59e0b);
-          spawnBullet(ps.x - 0.35, ps.z - 1.0, -4.8, -23, false, 0xf59e0b);
-          spawnBullet(ps.x + 0.35, ps.z - 1.0, 4.8, -23, false, 0xf59e0b);
+          spawnBullet(ps.x - 0.35, ps.z - 1.0, -4.8, -23, false, hangar.accentNum);
+          spawnBullet(ps.x + 0.35, ps.z - 1.0, 4.8, -23, false, hangar.accentNum);
         }
       }
 
-      // Enemy Spawning
+      // Enemy Spawning (adaptive smooth pace)
       ps.spawnTimer -= dt;
       if (ps.spawnTimer <= 0) {
         spawnEnemy(ps.wave);
-        ps.spawnTimer = Math.max(0.45, 1.35 - ps.wave * 0.08);
+        ps.spawnTimer = director.getSpawnInterval(Math.max(0.45, 1.35 - ps.wave * 0.08), 0.38);
       }
 
-      // Update Bullets
+      // Update Bullets with swept anti-tunneling + bullet graze
+      const fairPlayerRadius = computeFairRadius(0.76, 'playerHurtbox');
       const activeBullets = bulletPool.getActiveItems();
       for (let i = activeBullets.length - 1; i >= 0; i--) {
         const b = activeBullets[i];
+        b.prevX = b.x;
+        b.prevZ = b.z;
         b.x += b.vx * dt;
         b.z += b.vz * dt;
         b.mesh.position.set(b.x, 0.65, b.z);
@@ -505,14 +613,15 @@ export default function SpaceDefenderGame({
         }
 
         if (b.isEnemy) {
-          const dist = Math.hypot(b.x - ps.x, b.z - ps.z);
-          if (dist < 0.78) {
+          const hit = sweptCircleHit2D(b.prevX, b.prevZ, b.x, b.z, ps.x, ps.z, fairPlayerRadius);
+          if (hit) {
             bulletPool.release(i);
             if (ps.invincibleTimer <= 0) {
+              recordMistake();
               if (ps.shield) {
                 ps.shield = false;
                 setHasShield(false);
-                ps.invincibleTimer = 1.2;
+                ps.invincibleTimer = 1.25;
                 triggerMeshHitFlash(shipPartsRef.current?.group, 0.12, 0x22d3ee);
                 stage.particles.burst(ps.x, 0.65, ps.z, 22, 0x22d3ee, 8);
                 stage.spawnFloatingText('SHIELD DOWN!', ps.x, 1.5, ps.z, '#22d3ee', { scale: 1.05 });
@@ -530,7 +639,7 @@ export default function SpaceDefenderGame({
               } else {
                 ps.lives -= 1;
                 setLives(ps.lives);
-                ps.invincibleTimer = 1.8;
+                ps.invincibleTimer = 1.85;
                 triggerMeshHitFlash(shipPartsRef.current?.group, 0.14, 0xf43f5e);
                 stage.particles.burst(ps.x, 0.65, ps.z, 32, 0xef4444, 10);
                 stage.spawnFloatingText('-1 HULL', ps.x, 1.5, ps.z, '#f43f5e', { scale: 1.1 });
@@ -555,11 +664,15 @@ export default function SpaceDefenderGame({
                 audioController.playSpatialSfx('hit', Math.max(-0.9, Math.min(0.9, ps.x / ARENA_HALF_W)), 0.78);
               }
             }
+          } else if (!b.grazed && checkNearMissGraze(Math.hypot(b.x - ps.x, b.z - ps.z), fairPlayerRadius, 0.85)) {
+            b.grazed = true;
+            recordGraze(20, 'GRAZE +20', ps.x, 1.4, ps.z);
           }
         }
       }
 
-      // Update Enemies
+      // Update Enemies with predictive intercept AI + swept player-shot collision
+      const aiSkill = director.getAiSkillLevel(ps.wave);
       for (const eType of enemyTypes) {
         const pool = enemyPools[eType];
         const activeEnemies = pool.getActiveItems();
@@ -572,19 +685,35 @@ export default function SpaceDefenderGame({
           e.mesh.position.set(e.x, 0.65, e.z);
           e.mesh.rotation.z = Math.sin(elapsed * 4 + i) * 0.15;
 
-          // Enemy shooting
+          // Enemy shooting — commanders & interceptors use predictive lead aiming scaled by wave skill
           e.shootCooldown -= dt;
           if (e.shootCooldown <= 0 && e.z < ps.z - 2.5) {
             e.shootCooldown = e.type === 'commander' ? 1.1 : 2.1;
-            spawnBullet(e.x, e.z + 0.8, 0, 11.5, true, 0xf43f5e);
+            const projSpd = e.type === 'commander' ? 13.0 : 11.5;
+            if (e.type === 'commander' || (e.type === 'interceptor' && ps.wave >= 2)) {
+              const intercept = computePredictiveIntercept(
+                e.x,
+                e.z + 0.8,
+                ps.x,
+                ps.z,
+                ps.vx,
+                ps.vz,
+                projSpd,
+                aiSkill
+              );
+              spawnBullet(e.x, e.z + 0.8, intercept.vx, intercept.vz, true, 0xf43f5e);
+            } else {
+              spawnBullet(e.x, e.z + 0.8, 0, projSpd, true, 0xf43f5e);
+            }
           }
 
-          // Check bullet collisions with enemy
+          // Check swept bullet collisions with enemy (generous player shot hitbox)
           let destroyed = false;
+          const enemyHitR = computeFairRadius(e.radius + 0.22, 'playerAttack');
           for (let j = activeBullets.length - 1; j >= 0; j--) {
             const b = activeBullets[j];
             if (b.isEnemy) continue;
-            if (Math.hypot(b.x - e.x, b.z - e.z) < e.radius + 0.25) {
+            if (sweptCircleHit2D(b.prevX, b.prevZ, b.x, b.z, e.x, e.z, enemyHitR)) {
               bulletPool.release(j);
               e.hp -= 1;
               stage.particles.burst(e.x, 0.65, e.z, 8, 0x38bdf8, 5);
@@ -660,20 +789,28 @@ export default function SpaceDefenderGame({
             }
             audioController.syncIntensityFromGameplay(ps.combo, ps.wave >= 3 || isCmd);
 
-            if (Math.random() < 0.16) {
+            if (director.shouldDropPowerUp(0.16, 0.45)) {
               spawnPowerUp(ex, ez);
             }
 
-            ps.killsInWave += 1;
-            if (ps.killsInWave >= 10 + ps.wave * 4) {
+            if (e.mesh.scale.x > 1.2) {
+              e.mesh.scale.setScalar(1);
+              spawnPowerUp(ex, ez);
+            }
+
+            const waveResult = waveDirectorRef.current.recordProgress(isCmd ? 2 : 1);
+            if (waveResult.advanced) {
               ps.killsInWave = 0;
-              ps.wave += 1;
+              ps.wave = waveResult.wave;
               setWave(ps.wave);
               stage.kickFov(6);
-              stage.triggerShockwave(0, 0.1, 0, 0x22d3ee, 8.0, 0.65);
-              stage.spawnFloatingText(`WAVE ${ps.wave}!`, 0, 1.9, 0, '#22d3ee', { scale: 1.4 });
+              stage.triggerShockwave(0, 0.1, 0, waveResult.isBossWave ? 0xf43f5e : 0x22d3ee, 8.0, 0.65);
+              stage.spawnFloatingText(waveResult.label, 0, 1.9, 0, waveResult.isBossWave ? '#fb7185' : '#22d3ee', { scale: 1.4 });
               gameFx.triggerImpact('milestone');
               audioController.playPowerup();
+              if (waveResult.isBossWave) {
+                spawnDreadnoughtBoss(ps.wave);
+              }
             }
             continue;
           }
@@ -717,10 +854,9 @@ export default function SpaceDefenderGame({
         const p = activePowerUps[i];
         p.z += 3.2 * dt;
         p.mesh.position.set(p.x, 0.65, p.z);
-        p.mesh.rotation.y += dt * 3;
-        p.mesh.rotation.x += dt * 2;
+        animatePowerUpOrb3D(p.mesh, elapsed, 0.65);
 
-        if (Math.hypot(p.x - ps.x, p.z - ps.z) < 1.1) {
+        if (Math.hypot(p.x - ps.x, p.z - ps.z) < 1.1 * FAIR_HITBOX_SCALES.pickupMagnet) {
           const pType = p.type;
           const pPan = Math.max(-0.9, Math.min(0.9, p.x / ARENA_HALF_W));
           powerUpPool.release(i);
@@ -781,7 +917,7 @@ export default function SpaceDefenderGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordGraze, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[260px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-indigo-500/20">
@@ -789,20 +925,18 @@ export default function SpaceDefenderGame({
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top Tactical HUD Bar */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+      <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 max-w-[calc(100%-8.5rem)]">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="font-semibold text-indigo-400">WAVE {wave}</span>
           <span aria-hidden="true">·</span>
           <span>SKOR: <strong className="text-white">{score}</strong></span>
           {combo > 1 && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-400 font-semibold">{combo}x COMBO</span>
+              <span className="text-amber-400 font-semibold">{combo}x</span>
             </>
           )}
-        </div>
-
-        <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
+          <span aria-hidden="true">·</span>
           <span className="flex items-center gap-1 text-cyan-400 font-medium">
             <Crosshair className="w-3.5 h-3.5" />
             {weaponType.toUpperCase()}

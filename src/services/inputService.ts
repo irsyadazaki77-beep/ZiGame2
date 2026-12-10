@@ -43,6 +43,7 @@ class InputManager {
   private prevGamepadAxes: { x: number; y: number } = { x: 0, y: 0 };
   private activeSubscribers = new Set<ActionSubscriber>();
   private activeKeys = new Set<string>();
+  private activeDispatchedActions = new Set<InputAction>();
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -66,10 +67,15 @@ class InputManager {
     // Gamepad API
     window.addEventListener('gamepadconnected', this.handleGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.handleGamepadDisconnected);
+    window.addEventListener('blur', this.handleWindowBlur);
 
     // Initial gamepad check
     this.pollGamepads();
   }
+
+  private handleWindowBlur = () => {
+    this.releaseAllActions(this.activeSource);
+  };
 
   private handleKeyDown = (e: KeyboardEvent) => {
     // Suppress scroll/browser navigation on arcade keys inside game context
@@ -259,6 +265,12 @@ class InputManager {
 
   public dispatchAction(action: InputAction, isDown: boolean, source: InputSource = 'touch') {
     this.setActiveSource(source);
+
+    if (isDown) {
+      this.activeDispatchedActions.add(action);
+    } else {
+      this.activeDispatchedActions.delete(action);
+    }
     
     // 1. Direct dispatch to subscribers (preferred)
     this.activeSubscribers.forEach((sub) => {
@@ -269,6 +281,21 @@ class InputManager {
     // 2. Compatibility bridge: Dispatch synthetic keyboard event for legacy games
     // that still use window.addEventListener('keydown') instead of inputManager.subscribe
     this.dispatchSyntheticKeyEvent(action, isDown);
+  }
+
+  public releaseAllActions(source: InputSource = 'touch') {
+    const actionsToRelease = Array.from(this.activeDispatchedActions);
+    this.activeDispatchedActions.clear();
+    this.activeKeys.clear();
+    actionsToRelease.forEach((action) => {
+      this.activeSubscribers.forEach((sub) => {
+        if (sub.onActionUp) sub.onActionUp(action);
+      });
+      this.dispatchSyntheticKeyEvent(action, false);
+    });
+    if (actionsToRelease.length > 0) {
+      this.setActiveSource(source);
+    }
   }
 
   private dispatchSyntheticKeyEvent(action: InputAction, isDown: boolean) {

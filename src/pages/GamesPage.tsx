@@ -131,6 +131,7 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
       if (sortOption === 'title') return a.title.localeCompare(b.title);
       if (sortOption === 'newest') {
         const newIds = [
+          'boss-raid',
           'world-box',
           'desk-racer',
           'wizard-chess',
@@ -188,130 +189,86 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.3 }}
-      className="space-y-6 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6"
+      exit={{ opacity: 0, y: -8 }}
+      transition={{ duration: 0.25 }}
+      className="space-y-8 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8"
     >
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-border-subtle pb-5">
+      {/* Minimalist Page Header */}
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 border-b border-white/[0.07] pb-6">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-wider text-text-primary uppercase font-display flex items-center gap-2.5">
-            <Gamepad2 className="text-indigo-500 w-5 h-5 sm:w-6 sm:h-6" />
-            Eksplorasi Arkade
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-text-primary">
+            Katalog Game
           </h1>
-          <p className="text-xs text-text-muted mt-1 uppercase tracking-widest font-mono">
-            {games.length} Koleksi Permainan Cyber Siap Main · Filter &amp; Discovery Cerdas
+          <p className="text-sm text-text-muted mt-1">
+            {filteredGames.length} dari {games.length} permainan 3D tersedia
           </p>
         </div>
 
-        {/* Quick Discovery Presets */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => {
-              audioController.playHit();
-              setDurationFilter(durationFilter === 'quick' ? 'all' : 'quick');
-            }}
-            className={`min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold flex items-center gap-1 transition cursor-pointer border ${
-              durationFilter === 'quick'
-                ? 'bg-amber-500/20 border-amber-500/50 text-amber-500 dark:text-amber-300'
-                : 'bg-surface-subtle border-border-subtle text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <Zap size={11} className="text-amber-500" />
-            <span>5-Menit Kilat</span>
-          </button>
-
-          <button
-            onClick={() => {
-              audioController.playHit();
-              setInputFilter(inputFilter === 'gamepad' ? 'all' : 'gamepad');
-            }}
-            className={`min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold flex items-center gap-1 transition cursor-pointer border ${
-              inputFilter === 'gamepad'
-                ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-600 dark:text-indigo-300'
-                : 'bg-surface-subtle border-border-subtle text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <Gamepad2 size={11} className="text-indigo-500" />
-            <span>Gamepad Ready</span>
-          </button>
-
-          <button
-            onClick={() => {
-              audioController.playHit();
-              setTierFilter(tierFilter === 'flagship' ? 'all' : 'flagship');
-            }}
-            className={`min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold flex items-center gap-1 transition cursor-pointer border ${
-              tierFilter === 'flagship'
-                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
-                : 'bg-surface-subtle border-border-subtle text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <Sparkles size={11} className="text-emerald-500" />
-            <span>Flagship Tier</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Discovery Tool Controls */}
-      <div className="flex flex-col gap-3">
-        {/* Search Row */}
-        <div className="flex gap-2 items-center w-full">
+        {/* Clean Search & Filter Trigger */}
+        <div className="flex items-center gap-2 w-full md:w-auto md:min-w-[360px]">
           <div className="flex-1 relative">
             <SearchInput
               ref={searchInputRef}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama game, genre, atau mekanisme (Tekan '/')..."
+              placeholder="Cari game..."
               className="w-full pr-8"
             />
             <kbd className="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-text-muted px-1.5 py-0.5 rounded bg-surface-subtle border border-border-subtle pointer-events-none">
               /
             </kbd>
           </div>
-          <Button
-            variant={showFilters || hasActiveCustomFilters ? "primary" : "secondary"}
-            size="sm"
-            onClick={() => { audioController.playCoin(); setShowFilters(!showFilters); }}
-            className="flex items-center gap-2 !min-h-[40px] px-3.5 rounded-xl relative cursor-pointer"
+          <button
+            type="button"
+            onClick={() => {
+              audioController.playCoin();
+              setShowFilters(!showFilters);
+            }}
+            className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${
+              showFilters || hasActiveCustomFilters
+                ? 'bg-white text-zinc-950 border-white'
+                : 'bg-surface-card border-border-subtle text-text-secondary hover:text-text-primary'
+            }`}
           >
             <SlidersHorizontal size={14} />
-            <span className="hidden sm:inline text-xs font-mono">
-              Filter {activeFilterCount > 0 ? `(${activeFilterCount})` : 'Lanjutan'}
-            </span>
+            <span className="hidden sm:inline">Filter</span>
             {hasActiveCustomFilters && (
-              <span className="w-4 h-4 rounded-full bg-amber-400 text-zinc-950 font-bold text-[9px] font-mono flex items-center justify-center tabular-nums">
-                {activeFilterCount}
-              </span>
+              <span className="text-[11px] font-semibold tabular-nums">({activeFilterCount})</span>
             )}
-          </Button>
+          </button>
           {hasActiveCustomFilters && (
-            <Button
-              variant="outline"
-              size="sm"
+            <button
+              type="button"
               onClick={resetAllFilters}
-              className="!min-h-[40px] px-3 rounded-xl text-xs font-mono text-rose-400 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+              className="min-h-[40px] px-3 rounded-xl border border-border-subtle bg-surface-card text-xs font-medium text-text-muted hover:text-text-primary inline-flex items-center gap-1 cursor-pointer shrink-0"
+              aria-label="Reset filter"
             >
-              <X size={12} className="mr-1 inline" /> Reset
-            </Button>
+              <X size={13} />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
           )}
         </div>
+      </div>
 
-        {/* Categories Tab Row */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-1.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+      {/* Category Tabs & Optional Filters */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {categories.map((cat) => {
               const isActive = categoryTab === cat.value;
               return (
                 <button
                   key={cat.value}
-                  onClick={() => { audioController.playHit(); setCategoryTab(cat.value as any); }}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold uppercase transition-all duration-200 shrink-0 border cursor-pointer select-none ${
+                  onClick={() => {
+                    audioController.playHit();
+                    setCategoryTab(cat.value as typeof categoryTab);
+                  }}
+                  className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-medium transition-colors shrink-0 cursor-pointer select-none ${
                     isActive
-                      ? 'bg-indigo-600/15 border-indigo-500/40 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                      : 'bg-surface-subtle border-border-subtle text-text-secondary hover:text-text-primary hover:border-border-medium'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'bg-surface-card text-text-secondary hover:text-text-primary border border-border-subtle'
                   }`}
                 >
                   {cat.label}
@@ -320,28 +277,48 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
             })}
           </div>
 
-          {hasActiveCustomFilters && (
+          <div className="flex items-center gap-2">
             <button
-              onClick={resetAllFilters}
-              className="text-[11px] font-mono text-text-muted hover:text-rose-500 flex items-center gap-1 shrink-0 px-2.5 py-1 bg-surface-subtle hover:bg-rose-500/10 rounded-full transition cursor-pointer"
+              type="button"
+              onClick={() => {
+                audioController.playHit();
+                setDurationFilter(durationFilter === 'quick' ? 'all' : 'quick');
+              }}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
+                durationFilter === 'quick'
+                  ? 'bg-white/[0.12] border-white/25 text-white'
+                  : 'bg-transparent border-border-subtle text-text-muted hover:text-text-primary'
+              }`}
             >
-              <X size={12} />
-              <span>Reset</span>
+              Sesi Singkat
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                audioController.playHit();
+                setTierFilter(tierFilter === 'flagship' ? 'all' : 'flagship');
+              }}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
+                tierFilter === 'flagship'
+                  ? 'bg-white/[0.12] border-white/25 text-white'
+                  : 'bg-transparent border-border-subtle text-text-muted hover:text-text-primary'
+              }`}
+            >
+              Unggulan
+            </button>
+          </div>
         </div>
 
-        {/* Collapsible Filter Panel */}
         {showFilters && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
-            className="p-4 bg-surface-card border border-border-subtle rounded-2xl grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 shadow-sm"
+            className="p-4 bg-surface-card border border-border-subtle rounded-2xl grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4"
           >
             <Select
               label="Tingkat Kesulitan"
               value={difficultyFilter}
-              onChange={(e) => setDifficultyFilter(e.target.value as any)}
+              onChange={(e) => setDifficultyFilter(e.target.value as typeof difficultyFilter)}
               options={[
                 { value: 'all', label: 'Semua Kesulitan' },
                 { value: 'Easy', label: 'Mudah' },
@@ -350,30 +327,30 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
               ]}
             />
             <Select
-              label="Perangkat / Kontrol"
+              label="Kontrol"
               value={inputFilter}
-              onChange={(e) => setInputFilter(e.target.value as any)}
+              onChange={(e) => setInputFilter(e.target.value as typeof inputFilter)}
               options={[
                 { value: 'all', label: 'Semua Kontrol' },
-                { value: 'gamepad', label: 'Gamepad API' },
-                { value: 'mobile', label: 'Mobile / Touch' }
+                { value: 'gamepad', label: 'Gamepad' },
+                { value: 'mobile', label: 'Layar Sentuh' }
               ]}
             />
             <Select
-              label="Estimasi Durasi"
+              label="Durasi"
               value={durationFilter}
-              onChange={(e) => setDurationFilter(e.target.value as any)}
+              onChange={(e) => setDurationFilter(e.target.value as typeof durationFilter)}
               options={[
                 { value: 'all', label: 'Semua Durasi' },
-                { value: 'quick', label: '< 3 Menit (Quick Play)' },
-                { value: 'standard', label: '3-5 Menit (Standard)' },
-                { value: 'deep', label: '5+ Menit (Deep Run)' }
+                { value: 'quick', label: '< 3 Menit' },
+                { value: 'standard', label: '3-5 Menit' },
+                { value: 'deep', label: '5+ Menit' }
               ]}
             />
             <Select
-              label="Urutkan Berdasarkan"
+              label="Urutkan"
               value={sortOption}
-              onChange={(e) => setSortOption(e.target.value as any)}
+              onChange={(e) => setSortOption(e.target.value as typeof sortOption)}
               options={[
                 { value: 'popular', label: 'Terpopuler' },
                 { value: 'newest', label: 'Terbaru' },
@@ -385,56 +362,24 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
         )}
       </div>
 
-      {/* Curated Featured / Top Picks Shelf when not filtering */}
-      {!hasActiveCustomFilters && featuredGames.length > 0 && (
-        <section className="space-y-3" aria-label="Featured Top Picks">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm sm:text-base font-bold text-text-primary flex items-center gap-2">
-              <Trophy size={15} className="text-amber-500 shrink-0" />
-              <span>Featured / Top Picks</span>
-            </h2>
-            <span className="text-[11px] font-mono text-text-muted tabular-nums">
-              {featuredGames.length} Unggulan
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {featuredGames.map((game) => (
-              <GameCard
-                key={`featured-${game.id}`}
-                game={game}
-                onSelect={onSelectGame}
-                isFavorite={favorites.includes(game.id)}
-                onToggleFavorite={toggleFavorite}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Game Grid Container */}
-      <div className="space-y-3">
-        {!hasActiveCustomFilters && featuredGames.length > 0 && (
-          <h2 className="text-sm sm:text-base font-bold text-text-primary">
-            Semua Koleksi ({filteredGames.length})
-          </h2>
-        )}
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4 pt-1">
-          {filteredGames.length > 0 ? (
-            filteredGames.map((game) => (
-              <GameCard
-                key={game.id}
-                game={game}
-                onSelect={onSelectGame}
-                isFavorite={favorites.includes(game.id)}
-                onToggleFavorite={toggleFavorite}
-              />
-            ))
-          ) : (
-          <div className="col-span-full py-8">
+      {/* Airy Full-Bleed Gallery Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        {filteredGames.length > 0 ? (
+          filteredGames.map((game) => (
+            <GameCard
+              key={game.id}
+              game={game}
+              onSelect={onSelectGame}
+              isFavorite={favorites.includes(game.id)}
+              onToggleFavorite={toggleFavorite}
+            />
+          ))
+        ) : (
+          <div className="col-span-full py-10">
             <EmptyState
-              icon={<Search size={32} className="text-zinc-600" />}
+              icon={<Search size={30} className="text-zinc-600" />}
               title="Tidak ada game ditemukan"
-              description="Cobalah sesuaikan kata kunci pencarian atau ubah kriteria filter kategori."
+              description="Coba ubah kata kunci pencarian atau pilih kategori lain."
               action={
                 <Button
                   variant="outline"
@@ -448,7 +393,6 @@ export default function GamesPage({ games, onSelectGame }: GamesPageProps) {
             />
           </div>
         )}
-        </div>
       </div>
     </motion.div>
   );

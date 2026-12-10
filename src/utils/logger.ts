@@ -15,7 +15,7 @@ export interface StructuredLog {
   stack?: string;
 }
 
-const BUILD_VERSION = 'v2.4.0-prod';
+const BUILD_VERSION = 'v3.0.0-prod';
 const ENVIRONMENT =
   typeof process !== 'undefined' && process.env?.NODE_ENV === 'production'
     ? 'production'

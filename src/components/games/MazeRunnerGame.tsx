@@ -11,6 +11,7 @@ import {
   createEmissiveGridTexture,
   followDirectionalShadow
 } from '../../utils/threeStage';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -79,12 +80,13 @@ function buildExplorerDrone(isSoftwareGl: boolean): {
   core: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const hangar = getResolvedHangarVisuals();
 
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: 0x06b6d4,
-    metalness: 0.85,
-    roughness: 0.2,
-    clearcoat: 1.0
+    color: hangar.primaryHex,
+    metalness: hangar.pbr.metalness,
+    roughness: hangar.pbr.roughness,
+    clearcoat: hangar.pbr.clearcoat
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
@@ -620,7 +622,7 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
     wallInst.frustumCulled = false;
     scene.add(wallInst);
 
-    const wallCapGeo = new THREE.BoxGeometry(0.82, 0.05, 0.82);
+    const wallCapGeo = new RoundedBoxGeometry(0.82, 0.05, 0.82, 2, 0.02);
     const wallCapMat = new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
       emissive: 0x06b6d4,
@@ -740,6 +742,28 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
 
     rebuildMazeMeshes();
     _camSmoothPos.set(0, 9.5, 7.5);
+
+    stage.setOverdriveHandler(() => {
+      const st = mazeStateRef.current;
+      phaseChargesRef.current = Math.min(3, phaseChargesRef.current + 2);
+      setPhaseCharges(phaseChargesRef.current);
+      timeLeftRef.current = Math.min(60, timeLeftRef.current + 8);
+      setTimeLeft(Math.ceil(timeLeftRef.current));
+      const bonus = 140 * comboRef.current;
+      addScore(bonus);
+      stage.triggerImpactJuice({
+        x: st.visualX,
+        y: 0.5,
+        z: st.visualZ,
+        colorHex: 0x22d3ee,
+        trauma: 0.42,
+        chromatic: 0.52,
+        fovKick: 4.5,
+        shockwaveRadius: 4.5,
+        debrisCount: 14
+      });
+      stage.spawnFloatingText(`PHASE PULSE +${bonus} (+2 PHASE)!`, st.visualX, 1.6, st.visualZ, '#22d3ee', { scale: 1.3 });
+    });
 
     stage.startLoop((dt, elapsed) => {
       const delta = Math.min(dt, 0.05);
@@ -893,7 +917,7 @@ export default function MazeRunnerGame({ onGameOver, onScoreUpdate, highScore }:
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top Semantic HUD */}
-      <div className="absolute top-2.5 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+      <div className="absolute top-2.5 left-3 right-28 sm:right-32 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
         <div className="flex items-center gap-2 sm:gap-3 bg-slate-950/90 border border-white/10 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-mono tabular-nums">
           <span className="text-cyan-400 font-semibold">SEKTOR {level}</span>
           <span aria-hidden="true" className="text-slate-600">·</span>

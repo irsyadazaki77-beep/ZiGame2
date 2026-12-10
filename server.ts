@@ -1,8 +1,10 @@
 import express, { Request, Response, NextFunction } from "express";
+import http from "node:http";
 import path from "path";
 import fs from "fs";
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { apiRouter } from "./src/server/apiRouter";
+import { attachArenaWebSocketServer } from "./src/server/realtimeArenaServer";
 import { serverLogger } from "./src/server/logger";
 import { requestCorrelationMiddleware, handleServerException } from "./src/server/requestContext";
 import { securityHeadersMiddleware, sanitizePayloadMiddleware } from "./src/server/securityMiddleware";
@@ -266,8 +268,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    serverLogger.info('SERVER_START', `ZiGame ${APP_VERSION} Hardened Production Server running on port ${PORT}`);
+  const httpServer = http.createServer(app);
+  attachArenaWebSocketServer(httpServer);
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    serverLogger.info('SERVER_START', `ZiGame ${APP_VERSION} Hardened Production Server + WS Arena running on port ${PORT}`);
   });
 }
 

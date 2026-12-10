@@ -180,6 +180,66 @@ export class AudioController implements IAudioController {
   public setSpatialAudioEnabled(enabled: boolean): void {
     audio.setSpatialAudioEnabled(enabled);
   }
+
+  public playSpatial3DSfx(
+    kind:
+      | 'hit'
+      | 'laser'
+      | 'explosion'
+      | 'powerup'
+      | 'combo'
+      | 'capture'
+      | 'score'
+      | 'bounce'
+      | 'click'
+      | 'jump',
+    worldX = 0,
+    worldZ = 0,
+    pitchScale = 1.0
+  ): void {
+    audio.playSpatial3DSfx(kind, worldX, worldZ, pitchScale);
+  }
+
+  public isAnnouncerEnabled(): boolean {
+    return audio.isAnnouncerEnabled();
+  }
+
+  public setAnnouncerEnabled(enabled: boolean): void {
+    audio.setAnnouncerEnabled(enabled);
+  }
+
+  public getActiveBgmStemCount(): number {
+    return audio.getActiveBgmStemCount();
+  }
+
+  public announce(
+    callout:
+      | 'round-start'
+      | 'double-combo'
+      | 'mega-combo'
+      | 'overdrive-ready'
+      | 'style-s'
+      | 'new-lead'
+      | 'new-record'
+      | 'victory'
+      | 'boss-phase'
+      | 'party-joined',
+    customText?: string
+  ): void {
+    audio.announce(callout, customText);
+  }
+
+  public triggerSlowMoFilterSweep(durationSec = 3.5, minCutoffHz = 440): void {
+    audio.triggerSlowMoFilterSweep(durationSec, minCutoffHz);
+  }
+
+  public playSkillActivation(skillId: 'emp' | 'chrono' | 'aegis'): void {
+    audio.playSkillActivation(skillId);
+  }
+
+  public playArenaSurge(incoming = false): void {
+    audio.playArenaSurge(incoming);
+  }
 }
 
 export const audioController = new AudioController();

@@ -12,6 +12,7 @@ import {
   QualityLevel3D,
   triggerMeshHitFlash
 } from '../../utils/threeStage';
+import { buildHoverPaddle3D, createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
 import { gameFx } from '../../utils/gameFx';
 import { Zap, Trophy } from 'lucide-react';
 
@@ -34,7 +35,9 @@ export default function NeonPongGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'neon-pong',
     onGameOver,
@@ -54,7 +57,9 @@ export default function NeonPongGame({
 
   const pongRef = useRef({
     playerX: 0,
+    prevPlayerX: 0,
     aiX: 0,
+    aiTargetX: 0,
     puckX: 0,
     puckZ: 0,
     vx: 6.5,
@@ -69,7 +74,9 @@ export default function NeonPongGame({
   const handleStart = useCallback(() => {
     pongRef.current = {
       playerX: 0,
+      prevPlayerX: 0,
       aiX: 0,
+      aiTargetX: 0,
       puckX: 0,
       puckZ: 0,
       vx: 6.5 * (Math.random() > 0.5 ? 1 : -1),
@@ -125,16 +132,16 @@ export default function NeonPongGame({
     try {
       stage = new ThreeStageController({
         container,
-        backgroundColor: 0x050a18,
-        fogColor: 0x050a18,
-        fogDensity: 0.015,
+        backgroundColor: 0x0a0d16,
+        fogColor: 0x0a0d16,
+        fogDensity: 0.013,
         initialPreset: 'chase',
-        gridPrimaryColor: '#3b82f6',
-        gridSecondaryColor: '#070f24',
+        gridPrimaryColor: '#38bdf8',
+        gridSecondaryColor: '#111622',
         cameraPresets: {
-          chase: { position: [0, 8.2, 12.8], lookAt: [0, 0.2, 0], fov: 50 },
-          isometric: { position: [9.5, 11.8, 9.5], lookAt: [0, 0.2, 0], fov: 46 },
-          diorama: { position: [0, 16.5, 1.5], lookAt: [0, 0, 0], fov: 46 }
+          chase: { position: [0, 8.6, 13.0], lookAt: [0, 0.2, 0], fov: 46 },
+          isometric: { position: [9.8, 12.2, 9.8], lookAt: [0, 0.2, 0], fov: 44 },
+          diorama: { position: [0, 16.8, 1.5], lookAt: [0, 0, 0], fov: 44 }
         }
       });
     } catch {
@@ -144,85 +151,81 @@ export default function NeonPongGame({
     stageRef.current = stage;
     setQuality(stage.getQualityLevel());
 
+    // Satin Dark Slate Table Surface (clear figure-ground contrast for paddles & puck)
     const tableDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_HALF_W * 2, 0.08, TABLE_HALF_Z * 2),
+      createRoundedBoxGeometry(TABLE_HALF_W * 2 + 0.16, 0.22, TABLE_HALF_Z * 2 + 0.16, 3, 0.06),
       new THREE.MeshPhysicalMaterial({
-        color: 0x060f24,
-        metalness: 0.85,
-        roughness: 0.2,
-        clearcoat: 0.9
+        color: 0x131926,
+        metalness: 0.42,
+        roughness: 0.36,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.22
       })
     );
-    tableDeck.position.y = -0.02;
+    tableDeck.position.y = -0.1;
     tableDeck.receiveShadow = true;
 
-    const railMat = new THREE.MeshStandardMaterial({
-      color: 0x3b82f6,
-      emissive: 0x2563eb,
-      emissiveIntensity: 0.75
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2536,
+      metalness: 0.65,
+      roughness: 0.42
     });
-    const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.52, TABLE_HALF_Z * 2 + 1), railMat);
-    wallL.position.set(-TABLE_HALF_W - 0.13, 0.25, 0);
+    const stripMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.55,
+      roughness: 0.2
+    });
+    const wallL = new THREE.Mesh(createRoundedBoxGeometry(0.36, 0.52, TABLE_HALF_Z * 2 + 0.8, 3, 0.08), curbMat);
+    wallL.position.set(-TABLE_HALF_W - 0.2, 0.24, 0);
+    wallL.castShadow = true;
     const wallR = wallL.clone();
-    wallR.position.x = TABLE_HALF_W + 0.13;
-    const centerLine = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_HALF_W * 2, 0.04, 0.1),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-    );
-    centerLine.position.y = 0.025;
+    wallR.position.x = TABLE_HALF_W + 0.2;
 
-    const centerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.055, 10, 32),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-    );
+    const guideL = new THREE.Mesh(createRoundedBoxGeometry(0.06, 0.06, TABLE_HALF_Z * 2 + 0.4, 2, 0.02), stripMat);
+    guideL.position.set(-TABLE_HALF_W - 0.01, 0.34, 0);
+    const guideR = guideL.clone();
+    guideR.position.x = TABLE_HALF_W + 0.01;
+
+    const courtMarkMat = new THREE.MeshBasicMaterial({
+      color: 0x94a3b8,
+      transparent: true,
+      opacity: 0.28
+    });
+    const centerLine = new THREE.Mesh(createRoundedBoxGeometry(TABLE_HALF_W * 2 - 0.2, 0.02, 0.08, 2, 0.008), courtMarkMat);
+    centerLine.position.y = 0.02;
+
+    const centerRing = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.04, 10, 48), courtMarkMat);
     centerRing.rotation.x = Math.PI / 2;
-    centerRing.position.y = 0.03;
+    centerRing.position.y = 0.025;
 
-    const postGeo = new THREE.CylinderGeometry(0.26, 0.32, 0.75, 12);
+    const postGeo = new THREE.CylinderGeometry(0.24, 0.3, 0.68, 16);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const post = new THREE.Mesh(postGeo, railMat);
-        post.position.set(sx * (TABLE_HALF_W + 0.13), 0.375, sz * TABLE_HALF_Z);
+        const post = new THREE.Mesh(postGeo, curbMat);
+        post.position.set(sx * (TABLE_HALF_W + 0.2), 0.34, sz * TABLE_HALF_Z);
+        post.castShadow = true;
         stage.scene.add(post);
       }
     }
 
-    stage.scene.add(tableDeck, wallL, wallR, centerLine, centerRing);
+    stage.scene.add(tableDeck, wallL, wallR, guideL, guideR, centerLine, centerRing);
 
-    const playerPaddle = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 0.42, 0.45),
-      new THREE.MeshPhysicalMaterial({
-        color: 0x22d3ee,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 0.75,
-        metalness: 0.7,
-        roughness: 0.2,
-        clearcoat: 0.9
-      })
-    );
-    playerPaddle.position.set(0, 0.21, TABLE_HALF_Z - 0.5);
-    playerPaddle.castShadow = true;
+    const playerPaddle = buildHoverPaddle3D(2.35).group;
+    playerPaddle.position.set(0, 0, TABLE_HALF_Z - 0.5);
 
-    const aiPaddle = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 0.42, 0.45),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xf43f5e,
-        emissive: 0xe11d48,
-        emissiveIntensity: 0.75,
-        metalness: 0.7,
-        roughness: 0.2,
-        clearcoat: 0.9
-      })
-    );
-    aiPaddle.position.set(0, 0.21, -(TABLE_HALF_Z - 0.5));
-    aiPaddle.castShadow = true;
+    const aiPaddle = buildHoverPaddle3D(2.35, 0xfb7185, 0xf43f5e).group;
+    aiPaddle.position.set(0, 0, -(TABLE_HALF_Z - 0.5));
 
     const puck = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.38, 0.38, 0.24, 20),
-      new THREE.MeshStandardMaterial({
+      new THREE.CylinderGeometry(0.38, 0.41, 0.24, 28),
+      new THREE.MeshPhysicalMaterial({
         color: 0xfef08a,
-        emissive: 0xfacc15,
-        emissiveIntensity: 1.1
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+        roughness: 0.14,
+        metalness: 0.45,
+        clearcoat: 1.0
       })
     );
     puck.position.set(0, 0.16, 0);
@@ -276,20 +279,37 @@ export default function NeonPongGame({
       if (dt <= 0) return;
       if (gameStateRef.current !== 'playing') return;
 
+      director.tick(dt);
       const p = pongRef.current;
-      if (moveDirRef.current.left) p.playerX -= 12.5 * dt;
-      if (moveDirRef.current.right) p.playerX += 12.5 * dt;
-      p.playerX = THREE.MathUtils.clamp(p.playerX, -(TABLE_HALF_W - 1.15), TABLE_HALF_W - 1.15);
+      const prevPlayerX = p.playerX;
+      if (moveDirRef.current.left) p.playerX -= 13.0 * dt;
+      if (moveDirRef.current.right) p.playerX += 13.0 * dt;
+      p.playerX = THREE.MathUtils.clamp(p.playerX, -(TABLE_HALF_W - 1.18), TABLE_HALF_W - 1.18);
+      const playerVelX = (p.playerX - prevPlayerX) / Math.max(0.008, dt);
 
-      const aiSpeed = 8.4;
-      if (p.aiX < p.puckX - 0.2) p.aiX += aiSpeed * dt;
-      else if (p.aiX > p.puckX + 0.2) p.aiX -= aiSpeed * dt;
-      p.aiX = THREE.MathUtils.clamp(p.aiX, -(TABLE_HALF_W - 1.15), TABLE_HALF_W - 1.15);
+      // Predictive AI with human reaction damping & progressive skill curve
+      const aiSkill = director.getAiSkillLevel(p.playerGoals + 1);
+      const aZ = -(TABLE_HALF_Z - 0.5);
+      let desiredAiX = 0;
+      if (p.vz < -0.5) {
+        const timeToAi = Math.max(0, (aZ - p.puckZ) / p.vz);
+        const predictedX = p.puckX + p.vx * timeToAi * (0.45 + aiSkill * 0.45);
+        desiredAiX = THREE.MathUtils.clamp(predictedX, -(TABLE_HALF_W - 1.18), TABLE_HALF_W - 1.18);
+      } else {
+        desiredAiX = p.puckX * 0.32;
+      }
+      p.aiTargetX = THREE.MathUtils.damp(p.aiTargetX, desiredAiX, 6.5 + aiSkill * 4.5, dt);
+      const aiMaxStep = (7.4 + aiSkill * 3.8) * dt;
+      const aiDiff = p.aiTargetX - p.aiX;
+      p.aiX += THREE.MathUtils.clamp(aiDiff, -aiMaxStep, aiMaxStep);
+      p.aiX = THREE.MathUtils.clamp(p.aiX, -(TABLE_HALF_W - 1.18), TABLE_HALF_W - 1.18);
 
       playerPaddle.position.x = p.playerX;
       aiPaddle.position.x = p.aiX;
       stage.setFollowTarget(p.playerX, 0, 0, 0.22);
 
+      const prevPuckX = p.puckX;
+      const prevPuckZ = p.puckZ;
       p.puckX += p.vx * dt;
       p.puckZ += p.vz * dt;
 
@@ -307,62 +327,83 @@ export default function NeonPongGame({
         audioController.playSpatialSfx('bounce', 0.85, 1.0);
       }
 
+      // Swept Player Paddle Deflection (anti-tunneling + paddle English spin)
       const pZ = TABLE_HALF_Z - 0.5;
-      if (p.vz > 0 && Math.abs(p.puckZ - pZ) < 0.48 && Math.abs(p.puckX - p.playerX) < 1.38) {
-        const offset = (p.puckX - p.playerX) / 1.15;
-        p.vz = -Math.min(18, Math.abs(p.vz) * 1.05);
-        p.vx = offset * 10.5;
-        p.rally += 1;
-        setRally(p.rally);
-        const styleSnap = stage.registerStyleAction(
-          65 + Math.min(80, p.rally * 10),
-          12,
-          p.rally >= 4 ? `RALLY CHAIN x${p.rally}` : 'NEON DEFLECT'
-        );
-        const rallyPts = Math.round((15 + p.rally * 2) * styleSnap.multiplier);
-        addScore(rallyPts);
-        playerPaddle.scale.set(1.16, 1.25, 0.78);
-        triggerMeshHitFlash(playerPaddle, 0.09, 0x22d3ee);
-        stage.particles.burst(p.puckX, 0.3, pZ, 18, 0x22d3ee, 6.8);
-        stage.triggerImpactJuice({
-          x: p.puckX,
-          y: 0.25,
-          z: pZ,
-          colorHex: 0x22d3ee,
-          hitStopSec: p.rally >= 4 ? 0.028 : 0,
-          trauma: 0.22,
-          chromatic: p.rally >= 4 ? 0.45 : 0.22,
-          shockwaveRadius: 2.6,
-          debrisCount: 8,
-        });
-        stage.spawnFloatingText(
-          p.rally >= 3 ? `RALLY x${p.rally}! +${rallyPts}` : `+${rallyPts}`,
-          p.puckX,
-          1.15,
-          pZ - 0.3,
-          p.rally >= 3 ? '#facc15' : '#22d3ee',
-          { scale: p.rally >= 3 ? 1.05 : 0.82 }
-        );
-        audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 1.0 + Math.min(0.4, p.rally * 0.04));
+      const crossedPlayerZ = p.vz > 0 && prevPuckZ <= pZ + 0.35 && p.puckZ >= pZ - 0.45;
+      if (crossedPlayerZ) {
+        const tHit = Math.abs(p.puckZ - prevPuckZ) > 0.001
+          ? THREE.MathUtils.clamp((pZ - prevPuckZ) / (p.puckZ - prevPuckZ), 0, 1)
+          : 1;
+        const hitX = THREE.MathUtils.lerp(prevPuckX, p.puckX, tHit);
+        if (Math.abs(hitX - p.playerX) < 1.46) {
+          p.puckX = hitX;
+          p.puckZ = pZ - 0.46;
+          const offset = THREE.MathUtils.clamp((hitX - p.playerX) / 1.2, -1, 1);
+          const englishSpin = THREE.MathUtils.clamp(playerVelX * 0.22, -3.5, 3.5);
+          p.vz = -Math.min(19.5, Math.abs(p.vz) * 1.055);
+          p.vx = THREE.MathUtils.clamp(offset * 10.8 + englishSpin, -13.5, 13.5);
+          p.rally += 1;
+          setRally(p.rally);
+          director.recordSuccess(0.8);
+          const styleSnap = stage.registerStyleAction(
+            65 + Math.min(80, p.rally * 10),
+            12,
+            p.rally >= 4 ? `RALLY CHAIN x${p.rally}` : 'NEON DEFLECT'
+          );
+          const rallyPts = Math.round((15 + p.rally * 2) * styleSnap.multiplier);
+          addScore(rallyPts);
+          playerPaddle.scale.set(1.16, 1.25, 0.78);
+          triggerMeshHitFlash(playerPaddle, 0.09, 0x22d3ee);
+          stage.particles.burst(p.puckX, 0.3, pZ, 18, 0x22d3ee, 6.8);
+          stage.triggerImpactJuice({
+            x: p.puckX,
+            y: 0.25,
+            z: pZ,
+            colorHex: 0x22d3ee,
+            hitStopSec: p.rally >= 4 ? 0.028 : 0,
+            trauma: 0.22,
+            chromatic: p.rally >= 4 ? 0.45 : 0.22,
+            shockwaveRadius: 2.6,
+            debrisCount: 8,
+          });
+          stage.spawnFloatingText(
+            p.rally >= 3 ? `RALLY x${p.rally}! +${rallyPts}` : `+${rallyPts}`,
+            p.puckX,
+            1.15,
+            pZ - 0.3,
+            p.rally >= 3 ? '#facc15' : '#22d3ee',
+            { scale: p.rally >= 3 ? 1.05 : 0.82 }
+          );
+          audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 1.0 + Math.min(0.4, p.rally * 0.04));
+        }
       }
 
-      const aZ = -(TABLE_HALF_Z - 0.5);
-      if (p.vz < 0 && Math.abs(p.puckZ - aZ) < 0.48 && Math.abs(p.puckX - p.aiX) < 1.38) {
-        const offset = (p.puckX - p.aiX) / 1.15;
-        p.vz = Math.min(18, Math.abs(p.vz) * 1.04);
-        p.vx = offset * 9.5;
-        aiPaddle.scale.set(1.16, 1.25, 0.78);
-        triggerMeshHitFlash(aiPaddle, 0.09, 0xf43f5e);
-        stage.particles.burst(p.puckX, 0.3, aZ, 16, 0xf43f5e, 6.5);
-        stage.triggerImpactJuice({
-          x: p.puckX,
-          y: 0.25,
-          z: aZ,
-          colorHex: 0xf43f5e,
-          shockwaveRadius: 2.5,
-          debrisCount: 6,
-        });
-        audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 0.92);
+      // Swept AI Paddle Deflection
+      const crossedAiZ = p.vz < 0 && prevPuckZ >= aZ - 0.35 && p.puckZ <= aZ + 0.45;
+      if (crossedAiZ) {
+        const tHit = Math.abs(p.puckZ - prevPuckZ) > 0.001
+          ? THREE.MathUtils.clamp((aZ - prevPuckZ) / (p.puckZ - prevPuckZ), 0, 1)
+          : 1;
+        const hitX = THREE.MathUtils.lerp(prevPuckX, p.puckX, tHit);
+        if (Math.abs(hitX - p.aiX) < 1.38) {
+          p.puckX = hitX;
+          p.puckZ = aZ + 0.46;
+          const offset = THREE.MathUtils.clamp((hitX - p.aiX) / 1.15, -1, 1);
+          p.vz = Math.min(18.5, Math.abs(p.vz) * 1.04);
+          p.vx = offset * 9.5;
+          aiPaddle.scale.set(1.16, 1.25, 0.78);
+          triggerMeshHitFlash(aiPaddle, 0.09, 0xf43f5e);
+          stage.particles.burst(p.puckX, 0.3, aZ, 16, 0xf43f5e, 6.5);
+          stage.triggerImpactJuice({
+            x: p.puckX,
+            y: 0.25,
+            z: aZ,
+            colorHex: 0xf43f5e,
+            shockwaveRadius: 2.5,
+            debrisCount: 6,
+          });
+          audioController.playSpatialSfx('bounce', p.puckX / TABLE_HALF_W, 0.92);
+        }
       }
 
       playerPaddle.scale.lerp(_unitScale, Math.min(1, dt * 14));
@@ -385,6 +426,7 @@ export default function NeonPongGame({
       }
 
       if (p.puckZ > TABLE_HALF_Z + 0.6) {
+        recordMistake();
         p.aiGoals += 1;
         setAiGoals(p.aiGoals);
         p.rally = 0;
@@ -437,13 +479,13 @@ export default function NeonPongGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-blue-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 pr-28 sm:p-3.5 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-cyan-400">
             <Trophy className="w-3.5 h-3.5" /> ANDA {playerGoals} - {aiGoals} AI

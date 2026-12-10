@@ -13,6 +13,7 @@ import {
   QualityLevel3D,
   buildStarfighter3D
 } from '../../utils/threeStage';
+import { sweptCircleHit2D, checkNearMissGraze } from '../../utils/gameLogic3D';
 import { Waves, Zap } from 'lucide-react';
 
 interface SineGate3D {
@@ -21,6 +22,7 @@ interface SineGate3D {
   y: number;
   isHazard: boolean;
   passed: boolean;
+  grazed: boolean;
 }
 
 export default function SineRiderGame({
@@ -38,7 +40,8 @@ export default function SineRiderGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director
   } = useGameEngine({
     gameId: 'sine-rider',
     onGameOver,
@@ -56,12 +59,13 @@ export default function SineRiderGame({
 
   const riderRef = useRef({
     phase: 0,
-    freq: 2.8,
+    freq: 2.6,
     amp: 2.3,
     y: 3.0,
     boosting: false,
     speed: 9.5,
-    spawnTimer: 0.4
+    spawnTimer: 0.4,
+    phaseShieldTimer: 0
   });
 
   const ringPoolRef = useRef<ObjectPool<SineGate3D> | null>(null);
@@ -72,14 +76,16 @@ export default function SineRiderGame({
     hazardPoolRef.current?.releaseAll();
     riderRef.current = {
       phase: 0,
-      freq: 2.8,
+      freq: 2.6,
       amp: 2.3,
       y: 3.0,
       boosting: false,
       speed: 9.5,
-      spawnTimer: 0.4
+      spawnTimer: 0.4,
+      phaseShieldTimer: 0
     };
     setFreqLabel('1.0 Hz');
+    stageRef.current?.resetStyleRank();
     startWithCountdown();
   }, [startWithCountdown]);
 
@@ -190,19 +196,25 @@ export default function SineRiderGame({
     forecastInst.frustumCulled = false;
     stage.scene.add(forecastInst);
 
-    const ringGeo = new THREE.TorusGeometry(0.78, 0.09, 10, 24);
+    const ringGeo = new THREE.TorusGeometry(0.78, 0.09, 12, 26);
     ringGeo.rotateY(Math.PI / 2);
-    const ringMat = new THREE.MeshStandardMaterial({
+    const ringMat = new THREE.MeshPhysicalMaterial({
       color: 0x22d3ee,
       emissive: 0x06b6d4,
-      emissiveIntensity: 0.85
+      emissiveIntensity: 0.9,
+      metalness: 0.45,
+      roughness: 0.14,
+      clearcoat: 1.0
     });
 
     const hazardGeo = new THREE.OctahedronGeometry(0.62, 0);
-    const hazardMat = new THREE.MeshStandardMaterial({
+    const hazardMat = new THREE.MeshPhysicalMaterial({
       color: 0xef4444,
       emissive: 0xdc2626,
-      emissiveIntensity: 0.85
+      emissiveIntensity: 0.9,
+      metalness: 0.55,
+      roughness: 0.18,
+      clearcoat: 0.9
     });
 
     const createGatePool = (isHazard: boolean, prewarm: number) =>
@@ -211,11 +223,12 @@ export default function SineRiderGame({
           const mesh = new THREE.Mesh(isHazard ? hazardGeo : ringGeo, isHazard ? hazardMat : ringMat);
           mesh.visible = false;
           stage.scene.add(mesh);
-          return { mesh, x: 11, y: 3.2, isHazard, passed: false };
+          return { mesh, x: 11, y: 3.2, isHazard, passed: false, grazed: false };
         },
         (g) => {
           g.mesh.visible = false;
           g.passed = false;
+          g.grazed = false;
         },
         prewarm
       );
@@ -225,18 +238,41 @@ export default function SineRiderGame({
     ringPoolRef.current = ringPool;
     hazardPoolRef.current = hazardPool;
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      riderRef.current.phaseShieldTimer = 4.5;
+      let cleared = 0;
+      const activeHazards = hazardPool.getActiveItems();
+      for (let i = activeHazards.length - 1; i >= 0; i--) {
+        const h = activeHazards[i];
+        stage.particles.burst(h.x, h.y, 0, 18, 0x22d3ee, 8.5);
+        stage.debris.spawn(h.x, h.y, 0, 8, 0xef4444, 7.5);
+        hazardPool.release(i);
+        cleared++;
+      }
+      const bonus = 140 + cleared * 35;
+      addScore(bonus);
+      stage.spawnFloatingText(`HARMONIC PHASE +${bonus}!`, -2.5, riderRef.current.y + 1.0, 0, '#22d3ee', { scale: 1.35 });
+    });
+
     stage.startLoop((dt) => {
       if (gameStateRef.current !== 'playing') return;
 
       const r = riderRef.current;
-      const activeFreq = r.boosting ? 5.6 : 2.6;
-      r.phase += activeFreq * dt;
+      director.step(dt);
+      if (r.phaseShieldTimer > 0) r.phaseShieldTimer = Math.max(0, r.phaseShieldTimer - dt);
+
+      const targetFreq = r.boosting ? 5.6 : 2.6;
+      r.freq = THREE.MathUtils.damp(r.freq, targetFreq, 12, dt);
+      r.phase += r.freq * dt;
       const prevY = r.y;
       r.y = 3.2 + Math.sin(r.phase) * r.amp;
       const dy = (r.y - prevY) / Math.max(0.001, dt);
 
       glider.group.position.set(-3.2, r.y, 0);
       glider.group.rotation.x = THREE.MathUtils.clamp(-dy * 0.06, -0.6, 0.6);
+      stage.setCameraBank(THREE.MathUtils.clamp(dy * 0.014, -0.1, 0.1));
+      stage.setCameraSpeedBoost(r.boosting ? 0.45 : 0.1);
 
       // Update 3D wave trail
       trailHistory.pop();
@@ -253,7 +289,7 @@ export default function SineRiderGame({
       for (let f = 0; f < forecastCount; f++) {
         const futureDt = (f + 1) * 0.085;
         const futureX = -3.2 + futureDt * r.speed;
-        const futureY = 3.2 + Math.sin(r.phase + activeFreq * futureDt) * r.amp;
+        const futureY = 3.2 + Math.sin(r.phase + r.freq * futureDt) * r.amp;
         const fs = Math.max(0.35, 1 - f / forecastCount);
         dummyMat.makeScale(fs, fs, fs);
         dummyMat.setPosition(futureX, futureY, 0);
@@ -263,42 +299,79 @@ export default function SineRiderGame({
 
       r.spawnTimer -= dt;
       if (r.spawnTimer <= 0) {
-        r.spawnTimer = 0.78;
-        const isHazard = Math.random() < 0.42;
+        r.spawnTimer = Math.max(0.56, 0.82 * director.getSpawnIntervalScale());
+        const isHazard = Math.random() < 0.40;
         const g = (isHazard ? hazardPool : ringPool).acquire();
         const gy = 3.2 + (Math.random() - 0.5) * 4.2;
         g.x = 11;
         g.y = gy;
         g.passed = false;
+        g.grazed = false;
         g.mesh.position.set(11, gy, 0);
         g.mesh.visible = true;
       }
 
+      const activeSpeed = r.speed * (0.94 + (director.getPaceMultiplier() - 0.94) * 0.45);
       for (const pool of [ringPool, hazardPool]) {
         const activeList = pool.getActiveItems();
         for (let i = activeList.length - 1; i >= 0; i--) {
           const g = activeList[i];
-          g.x -= r.speed * dt;
+          const prevX = g.x;
+          g.x -= activeSpeed * dt;
           g.mesh.position.x = g.x;
           if (g.isHazard) g.mesh.rotation.y += dt * 4;
 
-          if (!g.passed && Math.abs(g.x - -3.2) < 0.72) {
-            const distY = Math.abs(g.y - r.y);
-            if (g.isHazard && distY < 0.78) {
-              stage.particles.burst(-3.2, r.y, 0, 34, 0xef4444, 9.5);
-              stage.spawnFloatingText('CRASH!', -3.2, r.y + 0.7, 0, '#ef4444', { scale: 1.3 });
-              stage.triggerTrauma(0.75);
-              audioController.playGameOver();
-              triggerGameOver(scoreRef.current);
-              return;
-            } else if (!g.isHazard && distY < 0.95) {
-              g.passed = true;
-              pool.release(i);
-              addScore(25);
-              audioController.playScore();
-              stage.particles.burst(-3.2, r.y, 0, 18, 0x22d3ee, 7);
-              stage.spawnFloatingText('+25 WAVE!', -3.2, r.y + 0.7, 0, '#22d3ee', { scale: 1.1 });
-              continue;
+          if (!g.passed) {
+            if (g.isHazard) {
+              const hit = sweptCircleHit2D(prevX, g.y, g.x, g.y, -3.2, r.y, 0.68);
+              if (hit) {
+                if (r.phaseShieldTimer > 0) {
+                  g.passed = true;
+                  pool.release(i);
+                  addScore(40);
+                  stage.particles.burst(-3.2, r.y, 0, 18, 0x22d3ee, 8);
+                  stage.spawnFloatingText('PHASED +40', -3.2, r.y + 0.7, 0, '#22d3ee', { scale: 1.05 });
+                  continue;
+                }
+                stage.particles.burst(-3.2, r.y, 0, 34, 0xef4444, 9.5);
+                stage.triggerImpactJuice({
+                  x: -3.2,
+                  y: r.y,
+                  z: 0,
+                  colorHex: 0xef4444,
+                  hitStopSec: 0.055,
+                  trauma: 0.75,
+                  chromatic: 0.85,
+                  shockwaveRadius: 4.5,
+                  debrisCount: 16
+                });
+                stage.spawnFloatingText('CRASH!', -3.2, r.y + 0.7, 0, '#ef4444', { scale: 1.3 });
+                audioController.playGameOver();
+                triggerGameOver(scoreRef.current);
+                return;
+              } else if (!g.grazed && checkNearMissGraze(-3.2, r.y, g.x, g.y, 0.68, 0.72).grazed) {
+                g.grazed = true;
+                director.recordGraze();
+                const snap = stage.registerStyleAction(60, 12, 'WAVE GRAZE');
+                const pts = Math.round(20 * snap.multiplier);
+                addScore(pts);
+                stage.spawnFloatingText(`GRAZE +${pts}`, -3.2, r.y + 0.85, 0, '#facc15', { scale: 0.95 });
+                audioController.playSpatialSfx('combo', -0.4, 1.25);
+              }
+            } else {
+              // Generous ring capture magnet
+              if (sweptCircleHit2D(prevX, g.y, g.x, g.y, -3.2, r.y, 1.08)) {
+                g.passed = true;
+                pool.release(i);
+                const snap = stage.registerStyleAction(85, 16, 'WAVE SYNC');
+                const pts = Math.round(25 * snap.multiplier);
+                addScore(pts);
+                audioController.playSpatialSfx('score', -0.4, 1.08);
+                stage.particles.burst(-3.2, r.y, 0, 18, 0x22d3ee, 7);
+                stage.triggerShockwave(-3.2, r.y, 0, 0x22d3ee, 2.4, 0.34);
+                stage.spawnFloatingText(`+${pts} WAVE!`, -3.2, r.y + 0.7, 0, '#22d3ee', { scale: 1.1 });
+                continue;
+              }
             }
           }
 
@@ -317,7 +390,7 @@ export default function SineRiderGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, scoreRef, triggerGameOver]);
 
   return (
     <div
@@ -337,7 +410,7 @@ export default function SineRiderGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-cyan-400">
             <Waves className="w-3.5 h-3.5" /> FREKUENSI: {freqLabel}

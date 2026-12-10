@@ -122,7 +122,7 @@ export default function CyberSimonGame({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '1' || e.key.toLowerCase() === 'q') handlePadInput(0);
+      if (e.key === '1') handlePadInput(0);
       else if (e.key === '2') handlePadInput(1);
       else if (e.key === '3') handlePadInput(2);
       else if (e.key === '4') handlePadInput(3);
@@ -271,6 +271,18 @@ export default function CyberSimonGame({
 
     container.addEventListener('pointerdown', onPointerDown);
 
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = simonRef.current;
+      const targetPad = st.sequence[st.playerStep] ?? 0;
+      st.litPad = targetPad;
+      st.litTimer = 0.65;
+      const [px, pz] = PAD_POSITIONS[targetPad];
+      stage.particles.burst(px, 0.75, pz, 28, PAD_COLORS[targetPad], 8);
+      addScore(120);
+      stage.spawnFloatingText('NEURAL SYNC +120!', 0, 1.85, 0, '#a855f7', { scale: 1.25 });
+    });
+
     stage.startLoop((dt) => {
       const st = simonRef.current;
 
@@ -333,7 +345,7 @@ export default function CyberSimonGame({
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-purple-500/20 touch-none select-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-pointer touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-purple-400">
             <Brain className="w-3.5 h-3.5" /> PANJANG NADA: {seqLength}

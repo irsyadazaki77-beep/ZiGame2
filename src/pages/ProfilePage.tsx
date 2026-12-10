@@ -15,6 +15,7 @@ import { ProfileAchievements } from '../components/profile/ProfileAchievements';
 import { ProfileFriends } from '../components/profile/ProfileFriends';
 import { ProfileSettings } from '../components/profile/ProfileSettings';
 import { ProfileAuth } from '../components/profile/ProfileAuth';
+import { DynamicAudioMixer } from '../components/audio/DynamicAudioMixer';
 
 interface ProfilePageProps {
   profile: PlayerProfile;
@@ -439,13 +440,16 @@ export default function ProfilePage({
         )}
 
         {activeTab === 'settings' && (
-          <ProfileSettings
-            profile={profile}
-            loggedInUser={loggedInUser}
-            onUpdateProfile={onUpdateProfile}
-            onResetStats={onResetStats}
-            onLogout={handleLogoutClick}
-          />
+          <div className="space-y-6">
+            <DynamicAudioMixer />
+            <ProfileSettings
+              profile={profile}
+              loggedInUser={loggedInUser}
+              onUpdateProfile={onUpdateProfile}
+              onResetStats={onResetStats}
+              onLogout={handleLogoutClick}
+            />
+          </div>
         )}
 
         {activeTab === 'auth' && (

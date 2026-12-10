@@ -13,6 +13,7 @@ import {
   MotionRibbonPool3D
 } from '../../utils/threeStage';
 import { gameFx } from '../../utils/gameFx';
+import { sweptCircleHit2D } from '../../utils/gameLogic3D';
 import { Sword, Flame, AlertTriangle } from 'lucide-react';
 
 interface SlashTarget3D {
@@ -84,7 +85,9 @@ export default function CyberSlasherGame({
     startWithCountdown,
     countdown,
     triggerGameOver,
-    scoreRef
+    scoreRef,
+    director,
+    recordMistake
   } = useGameEngine({
     gameId: 'cyber-slasher',
     onGameOver,
@@ -263,17 +266,27 @@ export default function CyberSlasherGame({
     const slashAt = (wx: number, wy: number) => {
       if (gameStateRef.current !== 'playing' || stage.isPhotoModeActive()) return;
       const st = stateRef.current;
+      const prevX = st.pointerWorldX;
+      const prevY = st.pointerWorldY;
       st.pointerWorldX = wx;
       st.pointerWorldY = wy;
       bladeTip.position.set(wx, wy, 0.5);
       bladeTrail.pushPoint(wx, wy, 0.5);
+
+      const moveDist = Math.hypot(wx - prevX, wy - prevY);
+      const useSegment = moveDist > 0.05 && moveDist < 6.5;
 
       for (const pool of allPools) {
         const items = pool.getActiveItems();
         for (let i = items.length - 1; i >= 0; i--) {
           const t = items[i];
           if (t.sliced) continue;
-          if (Math.hypot(t.x - wx, t.y - wy) < 1.15) {
+          // Generous slice radius for gems (1.22), tightened fair hurtbox for bombs (0.78)
+          const hitRadius = t.isBomb ? 0.78 : 1.22;
+          const didHit = useSegment
+            ? sweptCircleHit2D(prevX, prevY, wx, wy, t.x, t.y, hitRadius)
+            : Math.hypot(t.x - wx, t.y - wy) < hitRadius;
+          if (didHit) {
             t.sliced = true;
             pool.release(i);
 
@@ -387,6 +400,7 @@ export default function CyberSlasherGame({
       if (gameStateRef.current !== 'playing') return;
 
       const st = stateRef.current;
+      director.step(dt);
       if (st.comboTimer > 0) {
         st.comboTimer -= dt;
         if (st.comboTimer <= 0 && st.combo !== 0) {
@@ -397,10 +411,11 @@ export default function CyberSlasherGame({
 
       st.spawnTimer -= dt;
       if (st.spawnTimer <= 0) {
-        st.spawnTimer = 0.65 + Math.random() * 0.45;
-        const batch = 1 + Math.floor(Math.random() * 2);
+        const snap = director.getSnapshot();
+        st.spawnTimer = Math.max(0.42, (0.68 + Math.random() * 0.4) * snap.spawnIntervalScale);
+        const batch = 1 + Math.floor(Math.random() * (snap.momentum > 0.55 ? 3 : 2));
         for (let b = 0; b < batch; b++) {
-          const isBomb = Math.random() < 0.18;
+          const isBomb = Math.random() < (snap.mercyActive ? 0.1 : 0.18);
           const colorIdx = Math.floor(Math.random() * orbColors.length);
           const pool = isBomb ? bombPool : gemPools[colorIdx];
           const t = pool.acquire();
@@ -436,6 +451,7 @@ export default function CyberSlasherGame({
             const missedGem = !t.isBomb && !t.sliced;
             pool.release(i);
             if (missedGem) {
+              recordMistake(0.65);
               st.lives -= 1;
               setLives(st.lives);
               audioController.playHit();
@@ -460,13 +476,13 @@ export default function CyberSlasherGame({
       stage.dispose();
       stageRef.current = null;
     };
-  }, [addScore, scoreRef, triggerGameOver]);
+  }, [addScore, director, recordMistake, scoreRef, triggerGameOver]);
 
   return (
     <div className="relative w-full h-full min-h-[280px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-emerald-500/20 touch-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-crosshair touch-none" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-emerald-400">
             <Sword className="w-3.5 h-3.5" /> SKOR: {score}

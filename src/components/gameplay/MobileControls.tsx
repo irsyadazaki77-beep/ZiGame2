@@ -96,6 +96,8 @@ export interface MobileControlsProps {
   onDirection?: (dir: 'up' | 'down' | 'left' | 'right') => void;
   onAction?: () => void;
   actionLabel?: string;
+  onSecondaryAction?: () => void;
+  secondaryLabel?: string;
   className?: string;
 
   // Backward compatibility properties for non-migrated games
@@ -114,7 +116,9 @@ export interface MobileControlsProps {
 export const MobileControls: React.FC<MobileControlsProps> = ({ 
   onDirection, 
   onAction, 
-  actionLabel = 'ACTION', 
+  actionLabel = 'ACTION',
+  onSecondaryAction,
+  secondaryLabel = 'SKILL',
   className = '',
   onLeft,
   onLeftRelease,
@@ -124,14 +128,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onDown,
   onA,
   labelA,
-  labelLeft,
-  labelRight
 }) => {
   const resolvedAction = onAction || onA;
   const resolvedActionLabel = actionLabel || labelA || 'ACTION';
 
   return (
-    <div className={`absolute bottom-4 left-0 right-0 w-full max-w-lg mx-auto flex lg:hidden items-end justify-between gap-3 px-4 pb-[env(safe-area-inset-bottom,16px)] z-50 select-none touch-none pointer-events-none ${className}`}>
+    <div className={`absolute bottom-3 left-0 right-0 w-full max-w-lg mx-auto flex lg:hidden items-end justify-between gap-3 px-4 pb-[max(16px,env(safe-area-inset-bottom))] z-50 select-none touch-none pointer-events-none ${className}`}>
       {(onDirection || onLeft || onRight || onUp || onDown) && (
         <MobileDpad className="pointer-events-auto" onDirection={(dir, active) => {
           if (onDirection && active) {
@@ -152,15 +154,26 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         }} />
       )}
       
-      {resolvedAction && (
-        <div className="flex-1 flex justify-end">
-          <MobileControlButton
-            icon={<Zap size={22} />}
-            label={resolvedActionLabel}
-            onPress={resolvedAction}
-            variant="action"
-            className="w-24 sm:w-32 h-24 sm:h-32 rounded-2xl pointer-events-auto opacity-70 hover:opacity-100"
-          />
+      {(resolvedAction || onSecondaryAction) && (
+        <div className="flex-1 flex items-end justify-end gap-2.5">
+          {onSecondaryAction && (
+            <MobileControlButton
+              icon={<Zap size={18} />}
+              label={secondaryLabel}
+              onPress={onSecondaryAction}
+              variant="dpad"
+              className="w-16 sm:w-20 h-16 sm:h-20 rounded-2xl pointer-events-auto opacity-85 hover:opacity-100 border-amber-400/35 text-amber-300"
+            />
+          )}
+          {resolvedAction && (
+            <MobileControlButton
+              icon={<Zap size={22} />}
+              label={resolvedActionLabel}
+              onPress={resolvedAction}
+              variant="action"
+              className="w-24 sm:w-32 h-24 sm:h-32 rounded-2xl pointer-events-auto opacity-80 hover:opacity-100"
+            />
+          )}
         </div>
       )}
     </div>

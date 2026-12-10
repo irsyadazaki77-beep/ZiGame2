@@ -10,6 +10,13 @@ import {
   type CameraPreset3D,
   type QualityLevel3D
 } from '../../utils/threeStage';
+import {
+  buildContactShadowPlane3D,
+  buildPowerUpOrb3D,
+  createRoundedBoxGeometry
+} from '../../utils/proceduralModels3D';
+import { getResolvedHangarVisuals } from '../../utils/hangarRuntime3D';
+import { sweptAABBOverlap2D } from '../../utils/gameLogic3D';
 import { screenShake } from '../../utils/screenShake';
 import { haptics } from '../../utils/haptics';
 import { GameOverlay } from '../gameplay/GameOverlay';
@@ -132,13 +139,14 @@ function buildPlayerCar(isSoftwareGl: boolean): {
 } {
   const group = new THREE.Group();
   const wheels: THREE.Mesh[] = [];
+  const hangar = getResolvedHangarVisuals();
 
   const paintMat = new THREE.MeshPhysicalMaterial({
-    color: 0x00e5ff,
-    metalness: 0.86,
-    roughness: 0.16,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    color: hangar.primaryHex,
+    metalness: hangar.pbr.metalness,
+    roughness: hangar.pbr.roughness,
+    clearcoat: hangar.pbr.clearcoat,
+    clearcoatRoughness: hangar.pbr.clearcoatRoughness,
   });
 
   const carbonMat = new THREE.MeshStandardMaterial({ color: 0x11131a, metalness: 0.55, roughness: 0.48 });
@@ -260,6 +268,7 @@ function buildPlayerCar(isSoftwareGl: boolean): {
   flameRight.position.x = 0.35;
   flameRight.visible = false;
   group.add(flameLeft, flameRight);
+  group.add(buildContactShadowPlane3D(2.15, 0.56));
 
   return { group, wheels, flameLeft, flameRight };
 }
@@ -317,23 +326,15 @@ function buildTrafficCarMesh(type: 'coupe' | 'truck' | 'speeder' | 'drone', colo
     group.add(body, roof, tail);
   }
 
+  group.add(buildContactShadowPlane3D(type === 'truck' ? 2.8 : 2.0, 0.45));
   return group;
 }
 
 function buildPowerUpMesh(type: CyberPowerUpType): THREE.Group {
-  const grp = new THREE.Group();
-  let col = 0x38bdf8;
-  if (type === 'shield') col = 0x10b981;
-  else if (type === 'double') col = 0xf59e0b;
-
-  const core = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.65, 0),
-    new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.9, roughness: 0.15 })
-  );
-  core.position.y = 0.75;
-  grp.add(core);
-
-  return grp;
+  const kind = type === 'shield' ? 'shield' : type === 'double' ? 'overdrive' : 'emp';
+  const orb = buildPowerUpOrb3D(kind);
+  orb.group.scale.setScalar(1.35);
+  return orb.group;
 }
 
 export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: GameProps) {
@@ -348,6 +349,8 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
     resumeGame,
     countdown,
     scoreRef,
+    director,
+    recordMistake,
   } = useGameEngine({
     gameId: 'neon-drift',
     onGameOver,
@@ -521,8 +524,8 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
       roadMeshes.push(road);
     }
 
-    // Glowing Side Neon Guardrails
-    const railGeo = new THREE.BoxGeometry(0.18, 0.28, TOTAL_ROAD_LENGTH);
+    // Glowing Side Neon Guardrails (sculpted chamfered RoundedBox)
+    const railGeo = createRoundedBoxGeometry(0.18, 0.28, TOTAL_ROAD_LENGTH, 2, 0.05);
     const cyanRailMat = new THREE.MeshStandardMaterial({
       color: 0x00f0ff,
       emissive: 0x00f0ff,
@@ -541,8 +544,8 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
     rightRail.position.set(ROAD_WIDTH / 2 + 0.15, 0.25, -TOTAL_ROAD_LENGTH / 2 + ROAD_SEGMENT_LENGTH / 2);
     scene.add(leftRail, rightRail);
 
-    // Instanced Flanking Cyber Towers
-    const pillarGeo = new THREE.BoxGeometry(2.8, 28, 2.8);
+    // Instanced Flanking Cyber Towers (sculpted chamfered RoundedBox)
+    const pillarGeo = createRoundedBoxGeometry(2.8, 28, 2.8, 2, 0.3);
     const pillarMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       emissive: 0x1e1b4b,
@@ -583,7 +586,7 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
 
     // Instanced Drift Sparks & Boost Trail Pool
     const trailCap = isSoftwareGl ? 40 : 120;
-    const trailGeo = new THREE.BoxGeometry(0.14, 0.08, 0.65);
+    const trailGeo = createRoundedBoxGeometry(0.14, 0.08, 0.65, 2, 0.025);
     const trailMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xf97316,
@@ -873,7 +876,11 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
           }
         });
 
+        const prevPlayerX = pState.x;
+        director.step(delta);
+
         trafficCars.forEach((tCar) => {
+          const prevZ = tCar.z;
           const relativeSpeed = ((pState.speedKmh - tCar.speed) / 3.6) * 1.5 * delta;
           tCar.z += relativeSpeed;
 
@@ -889,11 +896,12 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
           const dx = Math.abs(pState.x - tCar.x);
           const dz = Math.abs(tCar.z);
 
-          if (!tCar.scoredNearMiss && dz < 3.2 && dx < 2.3 && dx > 1.3) {
+          if (!tCar.scoredNearMiss && dz < 3.4 && dx < 2.45 && dx > 1.28) {
             tCar.scoredNearMiss = true;
+            director.recordGraze();
             pState.nitro = Math.min(100, pState.nitro + 22);
             pState.combo = Math.min(16, pState.combo + 1);
-            pState.comboTimer = 4.0;
+            pState.comboTimer = 4.2;
             const styleSnap = stage.registerStyleAction(145, 18, 'APEX NEAR MISS!');
             const bonusPoints = Math.round(250 * pState.combo * styleSnap.multiplier);
             const nextScore = scoreRef.current + bonusPoints;
@@ -931,7 +939,24 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
             toastTimeout = setTimeout(() => setNearMissToast(null), 1400);
           }
 
-          if (pState.invulnerableTimer <= 0 && dz < 2.5 && dx < 1.45) {
+          // Continuous swept AABB collision with fair forgiving player hurtbox (0.82x)
+          const crashed =
+            pState.invulnerableTimer <= 0 &&
+            sweptAABBOverlap2D(
+              prevPlayerX,
+              0,
+              pState.x,
+              0,
+              0.68,
+              1.18,
+              tCar.x,
+              (prevZ + tCar.z) * 0.5,
+              tCar.width * 0.41,
+              Math.max(tCar.length * 0.42, Math.abs(tCar.z - prevZ) * 0.5 + 0.4)
+            );
+
+          if (crashed) {
+            recordMistake(0.8);
             audioController.playSpatialSfx('explosion', pState.x / 8, 0.92);
             haptics.trigger('heavy');
             screenShake.trigger('heavy');
@@ -948,9 +973,9 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
             });
             stage.particles.burst(pState.x, 0.7, 0, isSoftwareGl ? 10 : 30, 0xf97316, 8, 1.3, 12);
             pState.shields -= 1;
-            pState.invulnerableTimer = 1.4;
+            pState.invulnerableTimer = 1.65;
             pState.combo = 1;
-            pState.baseSpeed = Math.max(120, pState.baseSpeed - 80);
+            pState.baseSpeed = Math.max(120, pState.baseSpeed - 75);
             setShields(pState.shields);
             setCombo(1);
 
@@ -1092,7 +1117,7 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
       wetMaps.dispose();
       stage.dispose();
     };
-  }, [scoreRef]);
+  }, [director, recordMistake, scoreRef]);
 
   const handleStartGame = useCallback(() => {
     updateScore(0);
@@ -1132,7 +1157,7 @@ export default function NeonDriftGame({ onScoreUpdate, onGameOver, highScore }: 
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
 
       {/* TOP HUD BAR (Zero backdrop-blur over WebGL canvas) */}
-      <div className="absolute top-2.5 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+      <div className="absolute top-2.5 left-3 right-28 sm:right-32 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="bg-zinc-950/90 px-3 py-1.5 rounded-lg border border-cyan-500/30 flex items-center gap-2 shadow-[0_0_15px_rgba(6,182,212,0.15)] tabular-nums">
             <span className="text-[11px] sm:text-xs uppercase tracking-wider font-semibold text-cyan-400">SKOR</span>

@@ -30,7 +30,10 @@
             "guildContributedXp": { "type": "number" },
             "battlePassPremium": { "type": "boolean" },
             "claimedBattlePassIds": { "type": "array" },
-            "bossRaidDamage": { "type": "number" }
+            "bossRaidDamage": { "type": "number" },
+            "unlockedVfx": { "type": "array" },
+            "equippedVfxColor": { "type": "number" },
+            "loadout3D": { "type": "object" }
           }
         },
         "games": { "type": "array" },
@@ -232,6 +235,29 @@
       "properties": {
         "timestamp": { "type": "number" }
       }
+    },
+    "UgcArena": {
+      "title": "UgcArena",
+      "description": "Community-created 3D arenas built in the ZIGAME 3D Studio Editor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 48 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 40 },
+        "gameId": { "type": "string", "maxLength": 48 },
+        "theme": { "type": "string", "maxLength": 32 },
+        "gridSize": { "type": "number" },
+        "tiles": { "type": "array" },
+        "heights": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "verifiedClear": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "playsCount": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "title", "authorUid", "authorName", "gameId", "gridSize", "tiles", "isPublic", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -322,6 +348,10 @@
     "/processedActions/{actionKey}": {
       "schema": { "$ref": "#/entities/ProcessedAction" },
       "description": "Server-managed request idempotency records."
+    },
+    "/ugcArenas/{arenaId}": {
+      "schema": { "$ref": "#/entities/UgcArena" },
+      "description": "Community 3D arenas published from the 3D Studio Editor."
     }
   }
 }

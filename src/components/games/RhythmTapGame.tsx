@@ -12,7 +12,8 @@ import {
   QualityLevel3D,
   createHoloLabelSprite3D,
   updateHoloLabelSprite3D,
-  dampValue
+  dampValue,
+  createRoundedBoxGeometry
 } from '../../utils/threeStage';
 import { Music, Flame, Zap } from 'lucide-react';
 
@@ -214,7 +215,7 @@ export default function RhythmTapGame({
 
     // Build 4-Lane Synthwave Note Highway Deck, Divider Rails & Strike Line
     const highwayDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(7.6, 0.08, 22),
+      createRoundedBoxGeometry(7.6, 0.08, 22, 0.03, 2),
       new THREE.MeshPhysicalMaterial({
         color: 0x0f0722,
         metalness: 0.85,
@@ -226,7 +227,7 @@ export default function RhythmTapGame({
     highwayDeck.receiveShadow = true;
     stage.scene.add(highwayDeck);
 
-    const railGeo = new THREE.BoxGeometry(0.08, 0.16, 22);
+    const railGeo = createRoundedBoxGeometry(0.08, 0.16, 22, 0.03, 2);
     const railMat = new THREE.MeshStandardMaterial({
       color: 0xa855f7,
       emissive: 0x9333ea,
@@ -240,7 +241,7 @@ export default function RhythmTapGame({
     }
 
     const strikeLine = new THREE.Mesh(
-      new THREE.BoxGeometry(7.5, 0.06, 0.14),
+      createRoundedBoxGeometry(7.5, 0.06, 0.14, 0.02, 2),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
     strikeLine.position.set(0, 0.1, HIT_Z);
@@ -306,7 +307,7 @@ export default function RhythmTapGame({
       rhythmRef.current.judgmentTimer = 0.55;
     };
 
-    const noteGeo = new THREE.BoxGeometry(1.3, 0.38, 0.68);
+    const noteGeo = createRoundedBoxGeometry(1.3, 0.38, 0.68, 0.12, 3);
     const notePool = new ObjectPool<RhythmNote3D>(
       () => {
         const mat = new THREE.MeshPhysicalMaterial({
@@ -329,6 +330,26 @@ export default function RhythmTapGame({
       16
     );
     notePoolRef.current = notePool;
+
+    stage.setOverdriveHandler(() => {
+      if (gameStateRef.current !== 'playing') return;
+      const st = rhythmRef.current;
+      const activeNotes = notePool.getActiveItems();
+      const cleared = activeNotes.length;
+      for (let i = activeNotes.length - 1; i >= 0; i--) {
+        const n = activeNotes[i];
+        stage.particles.burst(LANE_X[n.lane], 0.5, n.z, 18, LANE_COLORS[n.lane], 7.5);
+        notePool.release(i);
+      }
+      st.combo += Math.max(4, cleared);
+      setCombo(st.combo);
+      st.beamAlpha = [1, 1, 1, 1];
+      st.padScales = [1.35, 1.35, 1.35, 1.35];
+      const bonus = 160 + cleared * 45;
+      addScore(bonus);
+      showJudgment3DRef.current('FEVER ENCORE!', '#facc15');
+      stage.spawnFloatingText(`ENCORE FEVER +${bonus}!`, 0, 1.8, HIT_Z - 1.5, '#facc15', { scale: 1.3 });
+    });
 
     stage.startLoop((dt) => {
       const st = rhythmRef.current;
@@ -410,7 +431,7 @@ export default function RhythmTapGame({
     <div className="relative w-full h-full min-h-[260px] sm:min-h-[380px] lg:min-h-[460px] bg-slate-950 overflow-hidden rounded-2xl border border-purple-500/20 touch-none">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-purple-400">
             <Music className="w-3.5 h-3.5" /> {judgment}

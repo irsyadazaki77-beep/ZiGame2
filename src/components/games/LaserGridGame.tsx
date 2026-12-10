@@ -14,6 +14,7 @@ import {
   buildCyberActionHero3D,
   MotionRibbonPool3D
 } from '../../utils/threeStage';
+import { createRoundedBoxGeometry } from '../../utils/proceduralModels3D';
 import { Zap, ShieldAlert, Flame } from 'lucide-react';
 
 interface LaserHazard3D {
@@ -174,7 +175,7 @@ export default function LaserGridGame({
     setQuality(stage.getQualityLevel());
 
     // Build 3x3 Elevated Glass-Steel Platform Pads + Perimeter Laser Emitters
-    const padGeo = new THREE.BoxGeometry(2.1, 0.35, 2.1);
+    const padGeo = createRoundedBoxGeometry(2.1, 0.35, 2.1, 3, 0.08);
     const trimGeo = new THREE.EdgesGeometry(padGeo);
     const trimMat = new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.45 });
     for (let rx = -1; rx <= 1; rx++) {
@@ -448,7 +449,7 @@ export default function LaserGridGame({
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 pr-28 sm:pr-32">
         <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-200 tabular-nums">
           <span className="flex items-center gap-1 font-semibold text-rose-400">
             <ShieldAlert className="w-3.5 h-3.5" /> WAVE {wave}
